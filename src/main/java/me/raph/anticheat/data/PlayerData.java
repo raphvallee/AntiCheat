@@ -21,8 +21,11 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -52,7 +55,10 @@ public final class PlayerData {
     private final List<TickHandler> tickHandlers;
 
     private volatile boolean bypass;
-    private volatile DebugSession debugSession;
+    /**
+     * Viewer to the ids of the checks they are debugging on this player.
+     */
+    private final Map<CommandSender, Set<String>> debugViewers = new ConcurrentHashMap<>();
 
     /**
      * @param player        the player
@@ -163,45 +169,108 @@ public final class PlayerData {
     }
 
     /**
-     * Whether someone is debugging {@code check} on this player.
+     * Whether someone is debugging {@code check} on this player. Cheap when nobody is.
      */
     public boolean isDebugging(Check check) {
-        DebugSession session = debugSession;
-        return session != null && session.checkId().equalsIgnoreCase(check.id());
+        if (debugViewers.isEmpty()) {
+            return false;
+        }
+        for (Set<String> watched : debugViewers.values()) {
+            if (watched.contains(check.id())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
-     * Called by {@link Check#debug(String)}. Forwards the line if someone is debugging that check.
+     * Called by {@link Check#debug(String)}. Forwards the line to everyone debugging that check.
+     * A player debugging themselves gets the line without their own name.
      */
     public void debug(Check check, String message) {
-        DebugSession session = debugSession;
-        if (session == null || !session.checkId().equalsIgnoreCase(check.id())) {
+        if (debugViewers.isEmpty()) {
             return;
         }
-        Component line = Component.text("[" + check.id() + " " + name + "] ", NamedTextColor.DARK_AQUA)
-                                  .append(Component.text(message, NamedTextColor.GRAY));
-        MainThread.run(plugin, () -> session.target().sendMessage(line));
-    }
-
-    /**
-     * Streams every debug line of {@code checkId} to {@code target}. Replaces any previous session.
-     */
-    public void startDebug(CommandSender target, String checkId) {
-        debugSession = new DebugSession(target, checkId);
-    }
-
-    public void stopDebug() {
-        debugSession = null;
-    }
-
-    /**
-     * Stops the debug session if {@code target} is the one receiving it (for example on quit).
-     */
-    public void stopDebugFor(CommandSender target) {
-        DebugSession session = debugSession;
-        if (session != null && session.target().equals(target)) {
-            debugSession = null;
+        Component named = null;
+        Component self = null;
+        for (Map.Entry<CommandSender, Set<String>> entry : debugViewers.entrySet()) {
+            if (!entry.getValue().contains(check.id())) {
+                continue;
+            }
+            CommandSender viewer = entry.getKey();
+            Component line;
+            if (viewer instanceof Player p && p.getUniqueId().equals(uuid)) {
+                if (self == null) {
+                    self = debugLine("[" + check.id() + "] ", message);
+                }
+                line = self;
+            } else {
+                if (named == null) {
+                    named = debugLine("[" + check.id() + " " + name + "] ", message);
+                }
+                line = named;
+            }
+            MainThread.run(plugin, () -> viewer.sendMessage(line));
         }
+    }
+
+    private static Component debugLine(String prefix, String message) {
+        return Component.text(prefix, NamedTextColor.DARK_AQUA).append(Component.text(message, NamedTextColor.GRAY));
+    }
+
+    /**
+     * The ids of the checks {@code viewer} is debugging on this player, in check order. Empty if none.
+     */
+    public List<String> debuggedBy(CommandSender viewer) {
+        Set<String> watched = debugViewers.get(viewer);
+        if (watched == null || watched.isEmpty()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (Check check : checks) {
+            if (watched.contains(check.id())) {
+                result.add(check.id());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Streams the debug lines of {@code check} to {@code viewer}, on top of what they already watch.
+     */
+    public void startDebug(CommandSender viewer, Check check) {
+        debugViewers.computeIfAbsent(viewer, k -> ConcurrentHashMap.newKeySet()).add(check.id());
+    }
+
+    /**
+     * Stops streaming {@code check} to {@code viewer}. Other checks they watch keep streaming.
+     */
+    public void stopDebug(CommandSender viewer, Check check) {
+        debugViewers.computeIfPresent(viewer, (k, watched) -> {
+            watched.remove(check.id());
+            return watched.isEmpty() ? null : watched;
+        });
+    }
+
+    /**
+     * Whether the player with this UUID is debugging at least one check on this player.
+     */
+    public boolean hasDebugViewer(UUID viewerId) {
+        for (CommandSender viewer : debugViewers.keySet()) {
+            if (viewer instanceof Player player && player.getUniqueId().equals(viewerId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Stops every debug stream {@code viewer} has on this player (for example on quit).
+     *
+     * @return whether {@code viewer} was debugging anything
+     */
+    public boolean stopDebug(CommandSender viewer) {
+        return debugViewers.remove(viewer) != null;
     }
 
     /**
@@ -277,8 +346,5 @@ public final class PlayerData {
             }
         }
         return null;
-    }
-
-    private record DebugSession(CommandSender target, String checkId) {
     }
 }

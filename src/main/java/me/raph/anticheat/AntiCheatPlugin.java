@@ -1,5 +1,6 @@
 package me.raph.anticheat;
 
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
@@ -11,12 +12,9 @@ import me.raph.anticheat.listener.MovementListener;
 import me.raph.anticheat.violation.AlertManager;
 import me.raph.anticheat.violation.PunishmentManager;
 import me.raph.anticheat.violation.ViolationHandler;
-import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
-
-import java.util.Objects;
 
 /**
  * Plugin entry point. Only builds and wires the managers, no logic lives here.
@@ -30,7 +28,8 @@ public final class AntiCheatPlugin extends JavaPlugin {
     public void onEnable() {
         ConfigManager config = new ConfigManager(this);
         AlertManager alerts = new AlertManager(this, config::get);
-        PunishmentManager punishments = new PunishmentManager(this, config::get);
+        PunishmentManager punishments = new PunishmentManager(this, config::get,
+                uuid -> dataManager != null && dataManager.isDebugViewer(uuid));
         violationHandler = new ViolationHandler(this, config::get, alerts, punishments);
         dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, CheckRegistry.defaults());
 
@@ -41,9 +40,8 @@ public final class AntiCheatPlugin extends JavaPlugin {
         plugins.registerEvents(new ExemptionListener(dataManager), this);
 
         AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config);
-        PluginCommand ac = Objects.requireNonNull(getCommand("ac"), "ac command missing from plugin.yml");
-        ac.setExecutor(command);
-        ac.setTabCompleter(command);
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
+                event -> event.registrar().register(command.build(), "AntiCheat management command"));
 
         // Players already online after a reload.
         for (Player player : getServer().getOnlinePlayers()) {

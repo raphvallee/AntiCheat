@@ -24,7 +24,7 @@ public final class SpeedA extends Check implements MovementHandler {
      * Vanilla sprinting speed on a normal block, in blocks per move (5.612 m/s). Walking is 0.2158; the
      * sprint value is always used because the sprint state comes from the client.
      */
-    private static final double BASE_SPEED = 0.2806;
+    private static final double BASE_SPEED = 0.28634;
     /**
      * Each Speed level adds 20 % movement speed.
      */
@@ -98,7 +98,7 @@ public final class SpeedA extends Check implements MovementHandler {
 
         if (speed > limit) {
             if (increaseBuffer(1.0)) {
-                flag(String.format(Locale.ROOT, "speed=%.3f limit=%.3f", speed, limit));
+                flag(String.format(Locale.ROOT, "speed=%.6f limit=%.6f", speed, limit));
             }
         } else {
             decreaseBuffer(BUFFER_DECAY);

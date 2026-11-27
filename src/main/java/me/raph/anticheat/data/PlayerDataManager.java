@@ -69,6 +69,19 @@ public final class PlayerDataManager {
         return Collections.unmodifiableCollection(players.values());
     }
 
+    /**
+     * Whether the player with this UUID is running {@code /ac debug} on anyone, themselves included.
+     * Such players are never punished, see {@link me.raph.anticheat.violation.PunishmentManager}.
+     */
+    public boolean isDebugViewer(UUID viewerId) {
+        for (PlayerData data : players.values()) {
+            if (data.hasDebugViewer(viewerId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public int size() {
         return players.size();
     }

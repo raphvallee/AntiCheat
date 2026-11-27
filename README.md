@@ -27,13 +27,23 @@ Join on `localhost:25565`, then `op` yourself from the console.
 
 Useful in game:
 
-| Command                        | What it does                                                    |
-|--------------------------------|-----------------------------------------------------------------|
-| `/ac alerts`                   | Toggle your own alerts (on by default with `anticheat.alerts`)  |
-| `/ac info <player>`            | Show VL, buffer and state of every check for that player        |
-| `/ac debug <player> <checkId>` | Stream that check's per-move values and flags to you            |
-| `/ac debug <player> off`       | Stop debugging that player                                      |
-| `/ac reload`                   | Re-read `config.yml` and update enabled flags without rejoining |
+| Command                                    | What it does                                                         |
+|--------------------------------------------|----------------------------------------------------------------------|
+| `/ac`                                      | Clickable help                                                       |
+| `/ac alerts`                               | Toggle your own alerts (on by default with `anticheat.alerts`)       |
+| `/ac info <player>`                        | Show VL, buffer and state of every check for that player             |
+| `/ac debug <player>`                       | Clickable menu of that player's checks, click one to toggle it       |
+| `/ac debug <player> <checkId>`             | Toggle streaming that check's per-move values and flags to you       |
+| `/ac debug <player> <category\|all>`       | Start every check in that category (or all), again to stop them      |
+| `/ac debug <player> off`                   | Stop debugging that player                                           |
+| `/ac debug`                                | List who you are debugging, with stop buttons                        |
+| `/ac debug off`                            | Stop all your debug streams                                          |
+| `/ac reload`                               | Re-read `config.yml` and update enabled flags without rejoining      |
+
+`/ac` is a Brigadier command: tab shows every check with its description, `<player>` accepts selectors
+such as `@s`, and a wrong check name gets a clear error. You can watch several checks at once,
+and several staff members can debug the same player independently. While you have at least one debug stream
+open you are never punished (you still flag, alert and get logged), so you can test cheats on yourself with `@s`.
 
 To see a check fire without a cheat client, cheat with vanilla tools the checks do not account for, for example
 `/attribute @s minecraft:movement_speed base set 0.3` for `SpeedA` (the check uses vanilla base speed plus the

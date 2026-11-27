@@ -28,13 +28,7 @@ bukkitPluginYaml {
     apiVersion = "26.3"
     description = "Modular anticheat core framework"
 
-    commands {
-        register("ac") {
-            description = "AntiCheat management command"
-            usage = "/ac <alerts|info|debug|reload>"
-            permission = "anticheat.command"
-        }
-    }
+    // /ac is registered with Brigadier in AntiCheatPlugin#onEnable, not here.
 
     permissions {
         register("anticheat.alerts") {

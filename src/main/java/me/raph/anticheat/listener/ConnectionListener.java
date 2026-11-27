@@ -39,7 +39,7 @@ public final class ConnectionListener implements Listener {
         alerts.forget(player.getUniqueId());
         // A quitting staff member may still be the target of someone's debug session.
         for (PlayerData data : dataManager.all()) {
-            data.stopDebugFor(player);
+            data.stopDebug(player);
         }
     }
 }

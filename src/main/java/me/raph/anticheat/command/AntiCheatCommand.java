@@ -1,28 +1,71 @@
 package me.raph.anticheat.command;
 
+import com.mojang.brigadier.Command;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import com.mojang.brigadier.tree.LiteralCommandNode;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.command.brigadier.MessageComponentSerializer;
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
+import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSelectorArgumentResolver;
 import me.raph.anticheat.check.Check;
+import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.violation.AlertManager;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.JoinConfiguration;
+import net.kyori.adventure.text.TextComponent;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
-import org.bukkit.command.Command;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.command.CommandSender;
-import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /**
- * {@code /ac alerts | info <player> | debug <player> <checkId|off> | reload}
+ * The {@code /ac} command, registered through Brigadier so the client shows argument hints,
+ * tooltips on suggestions and red errors while typing.
+ *
+ * <pre>
+ * /ac                             help
+ * /ac alerts                      toggle your alerts
+ * /ac info &lt;player&gt;               VL, buffer and state of every check
+ * /ac debug                       what you are debugging right now
+ * /ac debug off                   stop every debug stream you have
+ * /ac debug &lt;player&gt;              clickable menu of that player's checks
+ * /ac debug &lt;player&gt; &lt;target&gt;     toggle a check, a category, "all", or "off"
+ * </pre>
  */
-public final class AntiCheatCommand implements TabExecutor {
+public final class AntiCheatCommand {
 
-    private static final List<String> SUBCOMMANDS = List.of("alerts", "info", "debug", "reload");
+    public static final String PERMISSION = "anticheat.command";
+    public static final String LABEL = "ac";
+
+    private static final String ALL = "all";
+    private static final String OFF = "off";
+
+    private static final SimpleCommandExceptionType NOT_TRACKED = new SimpleCommandExceptionType(
+            MessageComponentSerializer.message().serialize(Component.text("That player is not tracked by the anticheat.")));
+    private static final DynamicCommandExceptionType UNKNOWN_TARGET = new DynamicCommandExceptionType(input ->
+            MessageComponentSerializer.message().serialize(Component.text(
+                    "Unknown check or category '" + input + "'. Press tab to see the options.")));
 
     private final PlayerDataManager dataManager;
     private final AlertManager alerts;
@@ -34,138 +77,350 @@ public final class AntiCheatCommand implements TabExecutor {
         this.config = config;
     }
 
-    private static List<String> matching(List<String> options, String prefix) {
-        String lower = prefix.toLowerCase(Locale.ROOT);
-        List<String> result = new ArrayList<>();
-        for (String option : options) {
-            if (option.toLowerCase(Locale.ROOT).startsWith(lower)) {
-                result.add(option);
-            }
-        }
-        return result;
+    // ---------------------------------------------------------------- tree
+
+    public LiteralCommandNode<CommandSourceStack> build() {
+        return Commands.literal(LABEL)
+                .requires(source -> source.getSender().hasPermission(PERMISSION))
+                .executes(ctx -> help(ctx.getSource().getSender()))
+                .then(Commands.literal("help")
+                        .executes(ctx -> help(ctx.getSource().getSender())))
+                .then(Commands.literal("alerts")
+                        .executes(ctx -> alerts(ctx.getSource().getSender())))
+                .then(Commands.literal("info")
+                        .then(Commands.argument("player", ArgumentTypes.player())
+                                .executes(ctx -> info(ctx.getSource().getSender(), target(ctx)))))
+                .then(Commands.literal("debug")
+                        .executes(ctx -> debugStatus(ctx.getSource().getSender()))
+                        .then(Commands.literal(OFF)
+                                .executes(ctx -> debugStopAll(ctx.getSource().getSender())))
+                        .then(Commands.argument("player", ArgumentTypes.player())
+                                .executes(ctx -> debugMenu(ctx.getSource().getSender(), target(ctx)))
+                                .then(Commands.argument("check", StringArgumentType.word())
+                                        .suggests(this::suggestDebugTargets)
+                                        .executes(ctx -> debugToggle(ctx.getSource().getSender(), target(ctx),
+                                                StringArgumentType.getString(ctx, "check"))))))
+                .then(Commands.literal("reload")
+                        .executes(ctx -> reload(ctx.getSource().getSender())))
+                .build();
     }
 
-    @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (args.length == 0) {
-            return usage(sender, label);
+    private PlayerData target(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        List<Player> players = ctx.getArgument("player", PlayerSelectorArgumentResolver.class).resolve(ctx.getSource());
+        PlayerData data = players.isEmpty() ? null : dataManager.get(players.getFirst());
+        if (data == null) {
+            throw NOT_TRACKED.create();
         }
-        switch (args[0].toLowerCase(Locale.ROOT)) {
-            case "alerts" -> alerts(sender);
-            case "info" -> {
-                if (args.length < 2) {
-                    return usage(sender, label);
-                }
-                info(sender, args[1]);
-            }
-            case "debug" -> {
-                if (args.length < 3) {
-                    return usage(sender, label);
-                }
-                debug(sender, args[1], args[2]);
-            }
-            case "reload" -> reload(sender);
-            default -> {
-                return usage(sender, label);
-            }
-        }
-        return true;
+        return data;
     }
 
-    private boolean usage(CommandSender sender, String label) {
-        sender.sendMessage(Component.text("Usage: /" + label + " <alerts | info <player> | debug <player> <check|off> | reload>",
-                NamedTextColor.RED));
-        return true;
+    // ---------------------------------------------------------------- help, alerts, info, reload
+
+    private int help(CommandSender sender) {
+        sender.sendMessage(Component.text("AntiCheat commands", NamedTextColor.GOLD, TextDecoration.BOLD));
+        helpLine(sender, "/ac alerts", "Toggle your own alerts");
+        helpLine(sender, "/ac info <player>", "VL, buffer and state of every check");
+        helpLine(sender, "/ac debug <player>", "Pick checks to stream live values from");
+        helpLine(sender, "/ac debug <player> <check|category|all|off>", "Toggle a debug stream");
+        helpLine(sender, "/ac debug", "Show what you are debugging");
+        helpLine(sender, "/ac debug off", "Stop all your debug streams");
+        helpLine(sender, "/ac reload", "Re-read config.yml");
+        return Command.SINGLE_SUCCESS;
     }
 
-    private void alerts(CommandSender sender) {
+    private static void helpLine(CommandSender sender, String usage, String description) {
+        String suggestion = usage.contains("<") ? usage.substring(0, usage.indexOf('<')) : usage;
+        sender.sendMessage(Component.text(" " + usage, NamedTextColor.YELLOW)
+                                    .append(Component.text("  " + description, NamedTextColor.GRAY))
+                                    .hoverEvent(HoverEvent.showText(Component.text("Click to type it")))
+                                    .clickEvent(ClickEvent.suggestCommand(suggestion)));
+    }
+
+    private int alerts(CommandSender sender) {
         if (!(sender instanceof Player player)) {
             sender.sendMessage(Component.text("Only players can toggle alerts.", NamedTextColor.RED));
-            return;
+            return 0;
         }
         if (!player.hasPermission(AlertManager.PERMISSION)) {
             sender.sendMessage(Component.text("You need " + AlertManager.PERMISSION + " to receive alerts.", NamedTextColor.RED));
-            return;
+            return 0;
         }
         boolean on = alerts.toggle(player.getUniqueId());
         sender.sendMessage(Component.text("Alerts " + (on ? "enabled" : "disabled") + ".",
                 on ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+        return Command.SINGLE_SUCCESS;
     }
 
-    private void info(CommandSender sender, String targetName) {
-        PlayerData data = find(sender, targetName);
-        if (data == null) {
-            return;
-        }
+    private int info(CommandSender sender, PlayerData data) {
         sender.sendMessage(Component.text("Checks for " + data.name() + ":", NamedTextColor.GOLD));
         for (Check check : data.checks()) {
             String state = check.hasFailed() ? "failed" : check.isEnabled() ? "enabled" : "disabled";
             sender.sendMessage(Component.text(String.format(Locale.ROOT, " %s  vl=%.2f  buffer=%.2f  [%s]",
                     check.id(), check.vl(), check.buffer(), state), NamedTextColor.GRAY));
         }
+        return Command.SINGLE_SUCCESS;
     }
 
-    private void debug(CommandSender sender, String targetName, String checkId) {
-        PlayerData data = find(sender, targetName);
-        if (data == null) {
-            return;
-        }
-        if (checkId.equalsIgnoreCase("off")) {
-            data.stopDebug();
-            sender.sendMessage(Component.text("Debug off for " + data.name() + ".", NamedTextColor.YELLOW));
-            return;
-        }
-        Check check = data.check(checkId);
-        if (check == null) {
-            sender.sendMessage(Component.text("Unknown check " + checkId + ".", NamedTextColor.RED));
-            return;
-        }
-        data.startDebug(sender, check.id());
-        sender.sendMessage(Component.text("Debugging " + check.id() + " on " + data.name() + ".", NamedTextColor.GREEN));
-    }
-
-    private void reload(CommandSender sender) {
+    private int reload(CommandSender sender) {
         PluginConfig reloaded = config.reload();
         for (PlayerData data : dataManager.all()) {
             data.applyConfig(reloaded);
         }
         sender.sendMessage(Component.text("AntiCheat config reloaded.", NamedTextColor.GREEN));
+        return Command.SINGLE_SUCCESS;
     }
 
-    private PlayerData find(CommandSender sender, String name) {
-        Player target = sender.getServer().getPlayerExact(name);
-        PlayerData data = target == null ? null : dataManager.get(target);
+    // ---------------------------------------------------------------- debug
+
+    /**
+     * {@code /ac debug}: every player the sender is debugging, with a click to stop each one.
+     */
+    private int debugStatus(CommandSender sender) {
+        List<Component> lines = new ArrayList<>();
+        for (PlayerData data : dataManager.all()) {
+            List<String> watched = data.debuggedBy(sender);
+            if (watched.isEmpty()) {
+                continue;
+            }
+            lines.add(Component.text(" " + data.name() + ": ", NamedTextColor.WHITE)
+                               .append(Component.text(String.join(", ", watched), NamedTextColor.AQUA))
+                               .append(Component.space())
+                               .append(button("edit", NamedTextColor.YELLOW, "Open the check menu",
+                                       "/ac debug " + data.name()))
+                               .append(Component.space())
+                               .append(button("stop", NamedTextColor.RED, "Stop debugging " + data.name(),
+                                       "/ac debug " + data.name() + " " + OFF)));
+        }
+        if (lines.isEmpty()) {
+            sender.sendMessage(Component.text("You are not debugging anyone. ", NamedTextColor.GRAY)
+                                        .append(Component.text("Use /ac debug <player> to pick checks.", NamedTextColor.YELLOW)
+                                                         .clickEvent(ClickEvent.suggestCommand("/ac debug "))
+                                                         .hoverEvent(HoverEvent.showText(Component.text("Click to type it")))));
+            return Command.SINGLE_SUCCESS;
+        }
+        sender.sendMessage(Component.text("You are debugging:", NamedTextColor.GOLD));
+        lines.forEach(sender::sendMessage);
+        sender.sendMessage(Component.text(" ").append(button("stop all", NamedTextColor.RED,
+                "Stop every debug stream", "/ac debug " + OFF)));
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * {@code /ac debug off}: stops every stream the sender has, on every player.
+     */
+    private int debugStopAll(CommandSender sender) {
+        int stopped = 0;
+        for (PlayerData data : dataManager.all()) {
+            if (data.stopDebug(sender)) {
+                stopped++;
+            }
+        }
+        sender.sendMessage(stopped == 0
+                ? Component.text("You were not debugging anyone.", NamedTextColor.GRAY)
+                : Component.text("Stopped debugging " + stopped + (stopped == 1 ? " player." : " players."),
+                NamedTextColor.YELLOW));
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * {@code /ac debug <player>}: one clickable line per check, grouped by category.
+     */
+    private int debugMenu(CommandSender sender, PlayerData data) {
+        List<String> watched = data.debuggedBy(sender);
+        sender.sendMessage(Component.text("Debug " + data.name(), NamedTextColor.GOLD, TextDecoration.BOLD)
+                                    .append(Component.text("  click a check to toggle it", NamedTextColor.DARK_GRAY)));
+        for (Map.Entry<CheckCategory, List<Check>> group : byCategory(data.checks()).entrySet()) {
+            String category = categoryName(group.getKey());
+            sender.sendMessage(Component.text(" " + category, NamedTextColor.GRAY)
+                                        .append(Component.space())
+                                        .append(button("all", NamedTextColor.DARK_AQUA,
+                                                "Toggle every " + category + " check",
+                                                "/ac debug " + data.name() + " " + category)));
+            for (Check check : group.getValue()) {
+                boolean on = watched.contains(check.id());
+                Component hover = Component.text(check.id(), NamedTextColor.GOLD)
+                                           .appendNewline()
+                                           .append(Component.text(check.info().description(), NamedTextColor.GRAY))
+                                           .appendNewline()
+                                           .append(Component.text(String.format(Locale.ROOT, "vl=%.2f  buffer=%.2f  %s",
+                                                   check.vl(), check.buffer(), stateOf(check)), NamedTextColor.DARK_GRAY))
+                                           .appendNewline()
+                                           .append(Component.text(on ? "Click to stop" : "Click to start",
+                                                   on ? NamedTextColor.RED : NamedTextColor.GREEN));
+                sender.sendMessage(Component.text("   " + (on ? "● " : "○ "), on ? NamedTextColor.GREEN : NamedTextColor.DARK_GRAY)
+                                            .append(Component.text(check.id(), on ? NamedTextColor.AQUA : NamedTextColor.WHITE))
+                                            .append(Component.text("  " + check.info().description(), NamedTextColor.DARK_GRAY))
+                                            .hoverEvent(HoverEvent.showText(hover))
+                                            .clickEvent(ClickEvent.runCommand("/ac debug " + data.name() + " " + check.id())));
+            }
+        }
+        sender.sendMessage(Component.text(" ")
+                                    .append(button("all checks", NamedTextColor.GREEN, "Debug every check",
+                                            "/ac debug " + data.name() + " " + ALL))
+                                    .append(Component.space())
+                                    .append(button("stop", NamedTextColor.RED, "Stop debugging " + data.name(),
+                                            "/ac debug " + data.name() + " " + OFF)));
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * {@code /ac debug <player> <target>}. A check id toggles that check. A category or {@code all}
+     * starts every matching check, or stops them if they were all already on. {@code off} stops everything.
+     */
+    private int debugToggle(CommandSender sender, PlayerData data, String target) throws CommandSyntaxException {
+        if (target.equalsIgnoreCase(OFF)) {
+            boolean was = data.stopDebug(sender);
+            sender.sendMessage(Component.text(was ? "Stopped debugging " + data.name() + "."
+                    : "You were not debugging " + data.name() + ".", was ? NamedTextColor.YELLOW : NamedTextColor.GRAY));
+            return Command.SINGLE_SUCCESS;
+        }
+        List<Check> selected = resolveTargets(data, target);
+        if (selected.isEmpty()) {
+            throw UNKNOWN_TARGET.create(target);
+        }
+        List<String> watched = data.debuggedBy(sender);
+        boolean wasDebugging = sender instanceof Player player && dataManager.isDebugViewer(player.getUniqueId());
+        boolean allOn = selected.stream().allMatch(check -> watched.contains(check.id()));
+        for (Check check : selected) {
+            if (allOn) {
+                data.stopDebug(sender, check);
+            } else {
+                data.startDebug(sender, check);
+            }
+        }
+        String what = selected.size() == 1 ? selected.getFirst().id() : selected.size() + " checks";
+        sender.sendMessage(Component.text(allOn ? "Stopped " : "Debugging ", allOn ? NamedTextColor.YELLOW : NamedTextColor.GREEN)
+                                    .append(Component.text(what, NamedTextColor.AQUA))
+                                    .append(Component.text(" on " + data.name() + ".", allOn ? NamedTextColor.YELLOW : NamedTextColor.GREEN)));
+        if (!allOn && !wasDebugging && sender instanceof Player) {
+            sender.sendMessage(Component.text(" You will not be punished while you are debugging.", NamedTextColor.DARK_GRAY));
+        }
+        sendWatching(sender, data);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * One line summarising what {@code sender} now watches on {@code data}, each check clickable to remove it.
+     */
+    private void sendWatching(CommandSender sender, PlayerData data) {
+        List<String> watched = data.debuggedBy(sender);
+        if (watched.isEmpty()) {
+            sender.sendMessage(Component.text(" Nothing left on " + data.name() + ". ", NamedTextColor.GRAY)
+                                        .append(button("menu", NamedTextColor.YELLOW, "Open the check menu",
+                                                "/ac debug " + data.name())));
+            return;
+        }
+        List<Component> parts = new ArrayList<>();
+        for (String id : watched) {
+            parts.add(Component.text(id, NamedTextColor.AQUA)
+                               .hoverEvent(HoverEvent.showText(Component.text("Click to stop " + id, NamedTextColor.RED)))
+                               .clickEvent(ClickEvent.runCommand("/ac debug " + data.name() + " " + id)));
+        }
+        sender.sendMessage(Component.text(" Watching: ", NamedTextColor.GRAY)
+                                    .append(Component.join(JoinConfiguration.commas(true), parts))
+                                    .append(Component.space())
+                                    .append(button("menu", NamedTextColor.YELLOW, "Open the check menu",
+                                            "/ac debug " + data.name()))
+                                    .append(Component.space())
+                                    .append(button("stop", NamedTextColor.RED, "Stop debugging " + data.name(),
+                                            "/ac debug " + data.name() + " " + OFF)));
+    }
+
+    /**
+     * Checks selected by {@code target}: one check id, a category name, or {@code all}. Case insensitive.
+     */
+    static List<Check> resolveTargets(PlayerData data, String target) {
+        if (target.equalsIgnoreCase(ALL)) {
+            return data.checks();
+        }
+        Check single = data.check(target);
+        if (single != null) {
+            return List.of(single);
+        }
+        List<Check> result = new ArrayList<>();
+        for (Check check : data.checks()) {
+            if (categoryName(check.info().category()).equalsIgnoreCase(target)) {
+                result.add(check);
+            }
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- suggestions
+
+    /**
+     * Suggests check ids, categories, {@code all} and {@code off} for the player typed before, with a
+     * tooltip saying what each one does and whether it is already on. Prefix matches first; if none,
+     * anything containing the typed text, so {@code "reach"} or {@code "fly"} still find their check.
+     */
+    private CompletableFuture<Suggestions> suggestDebugTargets(CommandContext<CommandSourceStack> ctx,
+                                                               SuggestionsBuilder builder) {
+        PlayerData data = suggestionTarget(ctx);
         if (data == null) {
-            sender.sendMessage(Component.text(name + " is not online.", NamedTextColor.RED));
+            return builder.buildFuture();
         }
-        return data;
+        CommandSender sender = ctx.getSource().getSender();
+        List<String> watched = data.debuggedBy(sender);
+
+        Map<String, Component> options = new LinkedHashMap<>();
+        for (Check check : data.checks()) {
+            boolean on = watched.contains(check.id());
+            options.put(check.id(), Component.text(check.info().description()
+                    + (on ? "  (debugging, run to stop)" : "")));
+        }
+        for (Map.Entry<CheckCategory, List<Check>> group : byCategory(data.checks()).entrySet()) {
+            options.put(categoryName(group.getKey()), Component.text("Every " + categoryName(group.getKey()) + " check: "
+                    + String.join(", ", group.getValue().stream().map(Check::id).toList())));
+        }
+        options.put(ALL, Component.text("Every check (" + data.checks().size() + ")"));
+        if (!watched.isEmpty()) {
+            options.put(OFF, Component.text("Stop debugging " + data.name() + " (" + String.join(", ", watched) + ")"));
+        }
+
+        String typed = builder.getRemainingLowerCase();
+        boolean anyPrefix = options.keySet().stream().anyMatch(o -> o.toLowerCase(Locale.ROOT).startsWith(typed));
+        for (Map.Entry<String, Component> option : options.entrySet()) {
+            String lower = option.getKey().toLowerCase(Locale.ROOT);
+            if (anyPrefix ? lower.startsWith(typed) : lower.contains(typed)) {
+                builder.suggest(option.getKey(), MessageComponentSerializer.message().serialize(option.getValue()));
+            }
+        }
+        return builder.buildFuture();
     }
 
-    @Override
-    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) {
-            return matching(SUBCOMMANDS, args[0]);
+    /**
+     * The player typed before the check argument, or {@code null} if it does not resolve (yet).
+     */
+    private @Nullable PlayerData suggestionTarget(CommandContext<CommandSourceStack> ctx) {
+        try {
+            List<Player> players = ctx.getArgument("player", PlayerSelectorArgumentResolver.class).resolve(ctx.getSource());
+            return players.isEmpty() ? null : dataManager.get(players.getFirst());
+        } catch (CommandSyntaxException | IllegalArgumentException e) {
+            return null;
         }
-        String sub = args[0].toLowerCase(Locale.ROOT);
-        if (args.length == 2 && (sub.equals("info") || sub.equals("debug"))) {
-            List<String> names = new ArrayList<>();
-            for (PlayerData data : dataManager.all()) {
-                names.add(data.name());
-            }
-            return matching(names, args[1]);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static Map<CheckCategory, List<Check>> byCategory(List<Check> checks) {
+        Map<CheckCategory, List<Check>> groups = new LinkedHashMap<>();
+        for (Check check : checks) {
+            groups.computeIfAbsent(check.info().category(), k -> new ArrayList<>()).add(check);
         }
-        if (args.length == 3 && sub.equals("debug")) {
-            List<String> options = new ArrayList<>();
-            options.add("off");
-            Player target = sender.getServer().getPlayerExact(args[1]);
-            PlayerData data = target == null ? null : dataManager.get(target);
-            if (data != null) {
-                for (Check check : data.checks()) {
-                    options.add(check.id());
-                }
-            }
-            return matching(options, args[2]);
-        }
-        return List.of();
+        return groups;
+    }
+
+    static String categoryName(CheckCategory category) {
+        return category.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static String stateOf(Check check) {
+        return check.hasFailed() ? "failed" : check.isEnabled() ? "enabled" : "disabled in config";
+    }
+
+    private static TextComponent button(String text, NamedTextColor color, String hover, String command) {
+        return Component.text("[" + text + "]", color)
+                        .hoverEvent(HoverEvent.showText(Component.text(hover)))
+                        .clickEvent(ClickEvent.runCommand(command));
     }
 }

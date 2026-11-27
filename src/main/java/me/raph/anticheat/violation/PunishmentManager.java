@@ -8,19 +8,29 @@ import org.bukkit.plugin.Plugin;
 import java.util.Collections;
 import java.util.List;
 import java.util.NavigableMap;
+import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
  * Runs the configured console commands when a check's VL crosses a threshold.
+ *
+ * <p>Players for which {@code exempt} returns {@code true} (staff running {@code /ac debug}) are never
+ * punished; their violations still alert and get logged.
  */
 public final class PunishmentManager {
 
     private final Plugin plugin;
     private final Supplier<PluginConfig> config;
+    private final Predicate<UUID> exempt;
 
-    public PunishmentManager(Plugin plugin, Supplier<PluginConfig> config) {
+    /**
+     * @param exempt players that must never be punished right now, tested on every crossed threshold
+     */
+    public PunishmentManager(Plugin plugin, Supplier<PluginConfig> config, Predicate<UUID> exempt) {
         this.plugin = plugin;
         this.config = config;
+        this.exempt = exempt;
     }
 
     /**
@@ -47,6 +57,11 @@ public final class PunishmentManager {
         NavigableMap<Integer, List<String>> crossed =
                 crossedThresholds(check.punishments(), violation.previousVl(), violation.vl());
         if (crossed.isEmpty()) {
+            return;
+        }
+        if (exempt.test(violation.playerId())) {
+            plugin.getSLF4JLogger().info("Not punishing {} for {} at vl {}: they are using /ac debug",
+                    violation.playerName(), violation.checkId(), AlertManager.formatVl(violation.vl()));
             return;
         }
         CommandSender console = plugin.getServer().getConsoleSender();
