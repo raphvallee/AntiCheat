@@ -1,13 +1,14 @@
 package me.raph.anticheat.violation;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.NavigableMap;
-import java.util.function.Supplier;
 import me.raph.anticheat.config.CheckConfig;
 import me.raph.anticheat.config.PluginConfig;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.NavigableMap;
+import java.util.function.Supplier;
 
 /**
  * Runs the configured console commands when a check's VL crosses a threshold.
@@ -22,7 +23,22 @@ public final class PunishmentManager {
         this.config = config;
     }
 
-    /** Runs the commands of every threshold crossed by {@code violation}. Main thread only. */
+    /**
+     * Thresholds {@code t} with {@code previousVl < t <= vl}, that is the ones this violation went past.
+     */
+    static <T> NavigableMap<Integer, T> crossedThresholds(NavigableMap<Integer, T> thresholds,
+                                                          double previousVl, double vl) {
+        int from = (int) Math.floor(previousVl);
+        int to = (int) Math.floor(vl);
+        if (thresholds.isEmpty() || to <= from) {
+            return Collections.emptyNavigableMap();
+        }
+        return thresholds.subMap(from, false, to, true);
+    }
+
+    /**
+     * Runs the commands of every threshold crossed by {@code violation}. Main thread only.
+     */
     public void handle(Violation violation) {
         if (violation.experimental()) {
             return; // Experimental checks only alert.
@@ -47,18 +63,5 @@ public final class PunishmentManager {
                 }
             }
         }
-    }
-
-    /**
-     * Thresholds {@code t} with {@code previousVl < t <= vl}, that is the ones this violation went past.
-     */
-    static <T> NavigableMap<Integer, T> crossedThresholds(NavigableMap<Integer, T> thresholds,
-                                                         double previousVl, double vl) {
-        int from = (int) Math.floor(previousVl);
-        int to = (int) Math.floor(vl);
-        if (thresholds.isEmpty() || to <= from) {
-            return Collections.emptyNavigableMap();
-        }
-        return thresholds.subMap(from, false, to, true);
     }
 }

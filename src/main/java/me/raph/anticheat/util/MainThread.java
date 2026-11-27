@@ -10,7 +10,9 @@ public final class MainThread {
     private MainThread() {
     }
 
-    /** Runs {@code task} now if already on the main thread, otherwise on the next tick. Skipped once the plugin is disabled. */
+    /**
+     * Runs {@code task} now if already on the main thread, otherwise on the next tick. Skipped once the plugin is disabled.
+     */
     public static void run(Plugin plugin, Runnable task) {
         if (!plugin.isEnabled()) {
             return;

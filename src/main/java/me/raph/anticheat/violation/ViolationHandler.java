@@ -1,5 +1,9 @@
 package me.raph.anticheat.violation;
 
+import me.raph.anticheat.config.PluginConfig;
+import me.raph.anticheat.util.MainThread;
+import org.bukkit.plugin.Plugin;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -14,9 +18,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
-import me.raph.anticheat.config.PluginConfig;
-import me.raph.anticheat.util.MainThread;
-import org.bukkit.plugin.Plugin;
 
 /**
  * Single entry point for every violation: alert, then punish (both on the main thread),
@@ -63,7 +64,9 @@ public final class ViolationHandler {
         }
     }
 
-    /** Flushes pending log lines. Call from {@code onDisable}. */
+    /**
+     * Flushes pending log lines. Call from {@code onDisable}.
+     */
     public void shutdown() {
         logWriter.shutdown();
         try {

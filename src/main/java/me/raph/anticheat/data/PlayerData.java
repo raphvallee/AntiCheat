@@ -1,11 +1,5 @@
 package me.raph.anticheat.data;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
-import java.util.UUID;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.check.handler.CombatHandler;
@@ -24,6 +18,13 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Everything the anticheat knows about one online player: trackers, exemptions and their own instance
@@ -92,7 +93,9 @@ public final class PlayerData {
 
     // ---------------------------------------------------------------- dispatch
 
-    /** Sends a move to every active {@link MovementHandler}. */
+    /**
+     * Sends a move to every active {@link MovementHandler}.
+     */
     public void handleMove(MoveUpdate update) {
         for (MovementHandler handler : movementHandlers) {
             Check check = (Check) handler;
@@ -107,7 +110,9 @@ public final class PlayerData {
         }
     }
 
-    /** Sends an attack to every active {@link CombatHandler}. */
+    /**
+     * Sends an attack to every active {@link CombatHandler}.
+     */
     public void handleAttack(AttackUpdate update) {
         for (CombatHandler handler : combatHandlers) {
             Check check = (Check) handler;
@@ -122,7 +127,9 @@ public final class PlayerData {
         }
     }
 
-    /** Ticks every active {@link TickHandler}. */
+    /**
+     * Ticks every active {@link TickHandler}.
+     */
     public void handleTick() {
         for (TickHandler handler : tickHandlers) {
             Check check = (Check) handler;
@@ -148,29 +155,37 @@ public final class PlayerData {
 
     // ---------------------------------------------------------------- violations and debug
 
-    /** Called by {@link Check#flag(String)}. */
+    /**
+     * Called by {@link Check#flag(String)}.
+     */
     public void reportViolation(Violation violation) {
         violationSink.accept(violation);
     }
 
-    /** Whether someone is debugging {@code check} on this player. */
+    /**
+     * Whether someone is debugging {@code check} on this player.
+     */
     public boolean isDebugging(Check check) {
         DebugSession session = debugSession;
         return session != null && session.checkId().equalsIgnoreCase(check.id());
     }
 
-    /** Called by {@link Check#debug(String)}. Forwards the line if someone is debugging that check. */
+    /**
+     * Called by {@link Check#debug(String)}. Forwards the line if someone is debugging that check.
+     */
     public void debug(Check check, String message) {
         DebugSession session = debugSession;
         if (session == null || !session.checkId().equalsIgnoreCase(check.id())) {
             return;
         }
         Component line = Component.text("[" + check.id() + " " + name + "] ", NamedTextColor.DARK_AQUA)
-                .append(Component.text(message, NamedTextColor.GRAY));
+                                  .append(Component.text(message, NamedTextColor.GRAY));
         MainThread.run(plugin, () -> session.target().sendMessage(line));
     }
 
-    /** Streams every debug line of {@code checkId} to {@code target}. Replaces any previous session. */
+    /**
+     * Streams every debug line of {@code checkId} to {@code target}. Replaces any previous session.
+     */
     public void startDebug(CommandSender target, String checkId) {
         debugSession = new DebugSession(target, checkId);
     }
@@ -179,7 +194,9 @@ public final class PlayerData {
         debugSession = null;
     }
 
-    /** Stops the debug session if {@code target} is the one receiving it (for example on quit). */
+    /**
+     * Stops the debug session if {@code target} is the one receiving it (for example on quit).
+     */
     public void stopDebugFor(CommandSender target) {
         DebugSession session = debugSession;
         if (session != null && session.target().equals(target)) {
@@ -187,24 +204,27 @@ public final class PlayerData {
         }
     }
 
-    private record DebugSession(CommandSender target, String checkId) {
-    }
-
-    // ---------------------------------------------------------------- state
-
-    /** Re-reads the bypass permission. Main thread only. */
+    /**
+     * Re-reads the bypass permission. Main thread only.
+     */
     public void refreshPermissions() {
         bypass = player.hasPermission("anticheat.bypass");
     }
 
-    /** Applies a reloaded config to the existing checks without recreating them. */
+    // ---------------------------------------------------------------- state
+
+    /**
+     * Applies a reloaded config to the existing checks without recreating them.
+     */
     public void applyConfig(PluginConfig newConfig) {
         for (Check check : checks) {
             check.setEnabled(newConfig.check(check.id()).enabled());
         }
     }
 
-    /** Decays the VL of every check. */
+    /**
+     * Decays the VL of every check.
+     */
     public void decay(double amount) {
         for (Check check : checks) {
             check.decayVl(amount);
@@ -247,7 +267,9 @@ public final class PlayerData {
         return checks;
     }
 
-    /** The check with this id (case insensitive), or {@code null}. */
+    /**
+     * The check with this id (case insensitive), or {@code null}.
+     */
     public @Nullable Check check(String checkId) {
         for (Check check : checks) {
             if (check.id().equalsIgnoreCase(checkId)) {
@@ -255,5 +277,8 @@ public final class PlayerData {
             }
         }
         return null;
+    }
+
+    private record DebugSession(CommandSender target, String checkId) {
     }
 }

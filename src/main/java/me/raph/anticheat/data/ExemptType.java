@@ -9,25 +9,45 @@ package me.raph.anticheat.data;
  * is not checked either.
  */
 public enum ExemptType {
-    /** Just joined. */
+    /**
+     * Just joined.
+     */
     JOIN(0L),
-    /** Teleported or respawned. */
+    /**
+     * Teleported or respawned.
+     */
     TELEPORT(0L),
-    /** Received velocity from the server (knockback, explosions, plugins). */
+    /**
+     * Received velocity from the server (knockback, explosions, plugins).
+     */
     VELOCITY(0L),
-    /** Changed world. */
+    /**
+     * Changed world.
+     */
     WORLD_CHANGE(0L),
-    /** Live: creative or spectator mode. Also set for a moment after a game mode change. */
+    /**
+     * Live: creative or spectator mode. Also set for a moment after a game mode change.
+     */
     GAMEMODE(500L),
-    /** Live: flying (creative flight or allow-flight). */
+    /**
+     * Live: flying (creative flight or allow-flight).
+     */
     FLIGHT(500L),
-    /** Live: gliding with an elytra. */
+    /**
+     * Live: gliding with an elytra.
+     */
     ELYTRA(1000L),
-    /** Live: riding a vehicle. */
+    /**
+     * Live: riding a vehicle.
+     */
     VEHICLE(1000L),
-    /** Live: swimming. */
+    /**
+     * Live: swimming.
+     */
     SWIMMING(500L),
-    /** Live: riptide trident launch. */
+    /**
+     * Live: riptide trident launch.
+     */
     RIPTIDE(1500L);
 
     private final long liveGraceMillis;
@@ -36,7 +56,9 @@ public enum ExemptType {
         this.liveGraceMillis = liveGraceMillis;
     }
 
-    /** How long a live exemption lasts after its state ends. 0 for timed only types. */
+    /**
+     * How long a live exemption lasts after its state ends. 0 for timed only types.
+     */
     public long liveGraceMillis() {
         return liveGraceMillis;
     }

@@ -1,14 +1,15 @@
 package me.raph.anticheat.violation;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import me.raph.anticheat.check.CheckCategory;
+import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.UUID;
-import me.raph.anticheat.check.CheckCategory;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PunishmentManagerTest {
 

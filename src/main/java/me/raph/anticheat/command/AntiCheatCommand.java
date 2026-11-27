@@ -1,8 +1,5 @@
 package me.raph.anticheat.command;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.config.PluginConfig;
@@ -15,6 +12,10 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * {@code /ac alerts | info <player> | debug <player> <checkId|off> | reload}
@@ -31,6 +32,17 @@ public final class AntiCheatCommand implements TabExecutor {
         this.dataManager = dataManager;
         this.alerts = alerts;
         this.config = config;
+    }
+
+    private static List<String> matching(List<String> options, String prefix) {
+        String lower = prefix.toLowerCase(Locale.ROOT);
+        List<String> result = new ArrayList<>();
+        for (String option : options) {
+            if (option.toLowerCase(Locale.ROOT).startsWith(lower)) {
+                result.add(option);
+            }
+        }
+        return result;
     }
 
     @Override
@@ -155,16 +167,5 @@ public final class AntiCheatCommand implements TabExecutor {
             return matching(options, args[2]);
         }
         return List.of();
-    }
-
-    private static List<String> matching(List<String> options, String prefix) {
-        String lower = prefix.toLowerCase(Locale.ROOT);
-        List<String> result = new ArrayList<>();
-        for (String option : options) {
-            if (option.toLowerCase(Locale.ROOT).startsWith(lower)) {
-                result.add(option);
-            }
-        }
-        return result;
     }
 }

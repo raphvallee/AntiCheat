@@ -6,6 +6,8 @@ package me.raph.anticheat.check.handler;
  */
 public interface TickHandler {
 
-    /** Called once per server tick for this player, on the main thread. */
+    /**
+     * Called once per server tick for this player, on the main thread.
+     */
     void handleTick();
 }

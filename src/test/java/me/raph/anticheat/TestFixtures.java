@@ -1,10 +1,11 @@
 package me.raph.anticheat;
 
-import java.lang.reflect.Proxy;
-import java.util.UUID;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.slf4j.helpers.NOPLogger;
+
+import java.lang.reflect.Proxy;
+import java.util.UUID;
 
 /**
  * Minimal proxied Bukkit objects, so framework code can be tested without a server.
@@ -14,7 +15,9 @@ public final class TestFixtures {
     private TestFixtures() {
     }
 
-    /** A player that answers {@code getUniqueId}, {@code getName} and {@code hasPermission}; everything else returns defaults. */
+    /**
+     * A player that answers {@code getUniqueId}, {@code getName} and {@code hasPermission}; everything else returns defaults.
+     */
     public static Player player(String name, boolean bypass) {
         UUID uuid = UUID.nameUUIDFromBytes(name.getBytes());
         return (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
@@ -29,7 +32,9 @@ public final class TestFixtures {
                 });
     }
 
-    /** A disabled plugin with a no-op logger. Being disabled keeps {@code MainThread} from touching a scheduler. */
+    /**
+     * A disabled plugin with a no-op logger. Being disabled keeps {@code MainThread} from touching a scheduler.
+     */
     public static Plugin plugin() {
         return (Plugin) Proxy.newProxyInstance(Plugin.class.getClassLoader(), new Class<?>[]{Plugin.class},
                 (proxy, method, args) -> switch (method.getName()) {

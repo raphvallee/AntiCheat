@@ -6,8 +6,8 @@
 2. **There is one dispatch path:** listener, then update the shared tracker state *once*, then build an
    immutable update object, then `PlayerData.handleX(update)`, then the checks that implement the matching
    handler interface.
-3. **Checks never receive Bukkit `Event` objects.** They receive the plugin's own update records
-   (`MoveUpdate`, `AttackUpdate`, ...), so the input source can later change from Bukkit events to packets
+3. **Checks never receive Bukkit `Event` objects.** They receive the plugin's own update records (`MoveUpdate`,
+   `AttackUpdate`, ...), so the input source can later change from Bukkit events to packets
    without touching any check.
 4. **Every player gets their own instance of every check.** A check keeps its state in plain instance
    fields. No `Map<UUID, ...>` inside checks.
@@ -51,19 +51,19 @@ Violation (record) ──► ViolationHandler.handle
 
 ## Packages
 
-| Package | Contents |
-|---|---|
-| `check` | `Check` base class, `@CheckInfo`, `CheckCategory`, `CheckRegistry` |
-| `check.handler` | `MovementHandler`, `CombatHandler`, `TickHandler` |
-| `check.impl` | the checks |
-| `data` | `PlayerData`, `PlayerDataManager`, `ExemptionManager`, `ExemptType` |
-| `data.tracker` | `MovementTracker`, `CombatTracker`: shared state, updated once per event |
-| `update` | immutable inputs of the checks (`MoveUpdate`, `AttackUpdate`, `Vec3`, `Box`) |
-| `listener` | the only Bukkit listeners |
-| `violation` | `Violation`, `ViolationHandler`, `AlertManager`, `PunishmentManager` |
-| `config` | `PluginConfig`, `CheckConfig` records, `ConfigManager` (reload) |
-| `command` | `/ac` |
-| `util` | `MathUtil` (pure), `LocationUtil` (world queries, main thread), `MainThread` |
+| Package         | Contents                                                                     |
+|-----------------|------------------------------------------------------------------------------|
+| `check`         | `Check` base class, `@CheckInfo`, `CheckCategory`, `CheckRegistry`           |
+| `check.handler` | `MovementHandler`, `CombatHandler`, `TickHandler`                            |
+| `check.impl`    | the checks                                                                   |
+| `data`          | `PlayerData`, `PlayerDataManager`, `ExemptionManager`, `ExemptType`          |
+| `data.tracker`  | `MovementTracker`, `CombatTracker`: shared state, updated once per event     |
+| `update`        | immutable inputs of the checks (`MoveUpdate`, `AttackUpdate`, `Vec3`, `Box`) |
+| `listener`      | the only Bukkit listeners                                                    |
+| `violation`     | `Violation`, `ViolationHandler`, `AlertManager`, `PunishmentManager`         |
+| `config`        | `PluginConfig`, `CheckConfig` records, `ConfigManager` (reload)              |
+| `command`       | `/ac`                                                                        |
+| `util`          | `MathUtil` (pure), `LocationUtil` (world queries, main thread), `MainThread` |
 
 ## Exemptions
 

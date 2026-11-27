@@ -1,7 +1,7 @@
 # AntiCheat
 
-A small, modular anticheat core for Paper 26.3 (Java 25). It ships three conservative reference checks
-(`SpeedA`, `FlyA`, `ReachA`) and a framework that makes adding more checks a one class job.
+A small, modular anticheat core for Paper 26.3 (Java 25). It ships three conservative reference checks (`SpeedA`,
+`FlyA`, `ReachA`) and a framework that makes adding more checks a one class job.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design rules every contribution must follow.
 
@@ -11,8 +11,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design rules every contribution m
 ./gradlew build
 ```
 
-The plugin jar is written to `build/libs/AntiCheat-<version>.jar`. The build also runs the unit tests
-(JUnit 5) in `src/test`.
+The plugin jar is written to `build/libs/AntiCheat-<version>.jar`. The build also runs the unit tests (JUnit 5) in
+`src/test`.
 
 Requirements: nothing to install. Gradle downloads a Java 25 toolchain if none is found.
 
@@ -27,13 +27,13 @@ Join on `localhost:25565`, then `op` yourself from the console.
 
 Useful in game:
 
-| Command | What it does |
-|---|---|
-| `/ac alerts` | Toggle your own alerts (on by default with `anticheat.alerts`) |
-| `/ac info <player>` | Show VL, buffer and state of every check for that player |
-| `/ac debug <player> <checkId>` | Stream that check's per-move values and flags to you |
-| `/ac debug <player> off` | Stop debugging that player |
-| `/ac reload` | Re-read `config.yml` and update enabled flags without rejoining |
+| Command                        | What it does                                                    |
+|--------------------------------|-----------------------------------------------------------------|
+| `/ac alerts`                   | Toggle your own alerts (on by default with `anticheat.alerts`)  |
+| `/ac info <player>`            | Show VL, buffer and state of every check for that player        |
+| `/ac debug <player> <checkId>` | Stream that check's per-move values and flags to you            |
+| `/ac debug <player> off`       | Stop debugging that player                                      |
+| `/ac reload`                   | Re-read `config.yml` and update enabled flags without rejoining |
 
 To see a check fire without a cheat client, cheat with vanilla tools the checks do not account for, for example
 `/attribute @s minecraft:movement_speed base set 0.3` for `SpeedA` (the check uses vanilla base speed plus the
@@ -44,11 +44,11 @@ Violations are appended to `run/plugins/AntiCheat/violations.log`.
 
 ## Permissions
 
-| Permission | Default | Meaning |
-|---|---|---|
-| `anticheat.command` | op | Use `/ac` |
-| `anticheat.alerts` | op | Receive alerts |
-| `anticheat.bypass` | false | Never flagged |
+| Permission          | Default | Meaning        |
+|---------------------|---------|----------------|
+| `anticheat.command` | op      | Use `/ac`      |
+| `anticheat.alerts`  | op      | Receive alerts |
+| `anticheat.bypass`  | false   | Never flagged  |
 
 ## Configuration
 

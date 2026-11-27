@@ -18,7 +18,9 @@ import org.bukkit.potion.PotionEffectType;
  */
 public final class MovementTracker {
 
-    /** Value of a {@code ticksSince*} counter that never happened (or long ago). */
+    /**
+     * Value of a {@code ticksSince*} counter that never happened (or long ago).
+     */
     public static final int NEVER = 10_000;
 
     private final Player player;
@@ -54,6 +56,10 @@ public final class MovementTracker {
 
     public MovementTracker(Player player) {
         this.player = player;
+    }
+
+    private static int since(int previous, boolean now) {
+        return now ? 0 : Math.min(previous + 1, NEVER);
     }
 
     /**
@@ -128,10 +134,6 @@ public final class MovementTracker {
     private int level(PotionEffectType type) {
         PotionEffect effect = player.getPotionEffect(type);
         return effect == null ? 0 : effect.getAmplifier() + 1;
-    }
-
-    private static int since(int previous, boolean now) {
-        return now ? 0 : Math.min(previous + 1, NEVER);
     }
 
     public Vec3 lastPosition() {

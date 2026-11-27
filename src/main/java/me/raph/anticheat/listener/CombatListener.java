@@ -29,6 +29,10 @@ public final class CombatListener implements Listener {
         this.dataManager = dataManager;
     }
 
+    private static double lastMoveLength(MovementTracker movement) {
+        return MathUtil.length(movement.deltaX(), movement.deltaY(), movement.deltaZ());
+    }
+
     // TODO(decision): cancelled attacks (protected regions, PvP off) are still checked, because the
     // client did send the hit and a reach cheat is still a reach cheat.
     @EventHandler(priority = EventPriority.MONITOR)
@@ -72,9 +76,5 @@ public final class CombatListener implements Listener {
         // Horizontal only: a mob standing still still reports a small downward (gravity) velocity.
         Vector velocity = target.getVelocity();
         return MathUtil.hypot(velocity.getX(), velocity.getZ());
-    }
-
-    private static double lastMoveLength(MovementTracker movement) {
-        return MathUtil.length(movement.deltaX(), movement.deltaY(), movement.deltaZ());
     }
 }

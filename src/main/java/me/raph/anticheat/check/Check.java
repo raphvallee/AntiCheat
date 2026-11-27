@@ -1,8 +1,9 @@
 package me.raph.anticheat.check;
 
-import java.util.Objects;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.violation.Violation;
+
+import java.util.Objects;
 
 /**
  * Base class of every check.
@@ -68,7 +69,9 @@ public abstract class Check {
         return buffer > info.maxBuffer();
     }
 
-    /** Removes from the buffer, never going below zero. */
+    /**
+     * Removes from the buffer, never going below zero.
+     */
     protected final void decreaseBuffer(double amount) {
         buffer = Math.max(0.0, buffer - amount);
     }
@@ -115,27 +118,37 @@ public abstract class Check {
         data.debug(this, message);
     }
 
-    /** Whether someone is debugging this check on this player. Use it to skip building debug strings. */
+    /**
+     * Whether someone is debugging this check on this player. Use it to skip building debug strings.
+     */
     protected final boolean isDebugging() {
         return data.isDebugging(this);
     }
 
-    /** Whether the player is currently exempt for this check's category. */
+    /**
+     * Whether the player is currently exempt for this check's category.
+     */
     protected final boolean isExempt() {
         return data.exemptions().isExempt(info.category());
     }
 
-    /** The player this check instance belongs to. */
+    /**
+     * The player this check instance belongs to.
+     */
     protected final PlayerData data() {
         return data;
     }
 
-    /** Lowers the VL by {@code amount}, never going below zero. Called by the decay task. */
+    /**
+     * Lowers the VL by {@code amount}, never going below zero. Called by the decay task.
+     */
     public final void decayVl(double amount) {
         vl = Math.max(0.0, vl - amount);
     }
 
-    /** {@code name + type}, for example {@code "SpeedA"}. Used as config key and in the UI. */
+    /**
+     * {@code name + type}, for example {@code "SpeedA"}. Used as config key and in the UI.
+     */
     public final String id() {
         return id;
     }
@@ -156,22 +169,30 @@ public abstract class Check {
         return enabled;
     }
 
-    /** Called on config reload. */
+    /**
+     * Called on config reload.
+     */
     public final void setEnabled(boolean enabled) {
         this.enabled = enabled;
     }
 
-    /** Whether this instance was turned off after throwing an exception. */
+    /**
+     * Whether this instance was turned off after throwing an exception.
+     */
     public final boolean hasFailed() {
         return failed;
     }
 
-    /** Turns this instance off for the rest of the session. Called by {@link PlayerData} after an exception. */
+    /**
+     * Turns this instance off for the rest of the session. Called by {@link PlayerData} after an exception.
+     */
     public final void markFailed() {
         this.failed = true;
     }
 
-    /** Whether updates should be dispatched to this instance. */
+    /**
+     * Whether updates should be dispatched to this instance.
+     */
     public final boolean isActive() {
         return enabled && !failed;
     }

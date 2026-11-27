@@ -1,23 +1,20 @@
 package me.raph.anticheat.config;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 import org.bukkit.configuration.ConfigurationSection;
 import org.slf4j.Logger;
+
+import java.util.*;
 
 /**
  * Typed, immutable view of {@code config.yml}. A new instance is built on every reload.
  *
- * @param alertFormat           alert message with {@code &} colour codes and {@code %player%},
- *                              {@code %check%}, {@code %vl%}, {@code %debug%} placeholders
- * @param alertCooldownMs       minimum time between two alerts for the same player and check
- * @param decayIntervalSeconds  how often VL decays
- * @param decayAmount           VL removed from every check at each decay
- * @param logToFile             whether violations are appended to {@code violations.log}
- * @param checks                per-check settings by check id
+ * @param alertFormat          alert message with {@code &} colour codes and {@code %player%},
+ *                             {@code %check%}, {@code %vl%}, {@code %debug%} placeholders
+ * @param alertCooldownMs      minimum time between two alerts for the same player and check
+ * @param decayIntervalSeconds how often VL decays
+ * @param decayAmount          VL removed from every check at each decay
+ * @param logToFile            whether violations are appended to {@code violations.log}
+ * @param checks               per-check settings by check id
  */
 public record PluginConfig(
         String alertFormat,
@@ -34,17 +31,16 @@ public record PluginConfig(
         checks = Map.copyOf(checks);
     }
 
-    /** Settings of {@code checkId}, or {@link CheckConfig#DEFAULT} when it has no section. */
-    public CheckConfig check(String checkId) {
-        return checks.getOrDefault(checkId, CheckConfig.DEFAULT);
-    }
-
-    /** Built-in defaults with no per-check settings. Mostly for tests. */
+    /**
+     * Built-in defaults with no per-check settings. Mostly for tests.
+     */
     public static PluginConfig defaults() {
         return new PluginConfig(DEFAULT_ALERT_FORMAT, 500L, 1, 0.25, true, Map.of());
     }
 
-    /** Reads the root section of {@code config.yml}. Invalid entries are logged and skipped. */
+    /**
+     * Reads the root section of {@code config.yml}. Invalid entries are logged and skipped.
+     */
     public static PluginConfig load(ConfigurationSection root, Logger logger) {
         String format = root.getString("alerts.format", DEFAULT_ALERT_FORMAT);
         long cooldown = Math.max(0L, root.getLong("alerts.cooldown-ms", 500L));
@@ -96,5 +92,12 @@ public record PluginConfig(
             }
         }
         return new CheckConfig(enabled, punishments);
+    }
+
+    /**
+     * Settings of {@code checkId}, or {@link CheckConfig#DEFAULT} when it has no section.
+     */
+    public CheckConfig check(String checkId) {
+        return checks.getOrDefault(checkId, CheckConfig.DEFAULT);
     }
 }

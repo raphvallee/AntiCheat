@@ -1,16 +1,17 @@
 package me.raph.anticheat.violation;
 
+import me.raph.anticheat.config.PluginConfig;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
+
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
-import me.raph.anticheat.config.PluginConfig;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.Plugin;
 
 /**
  * Sends violation alerts to staff. Rate limited per player and per check.
@@ -26,7 +27,9 @@ public final class AlertManager {
 
     // TODO(decision): alerts are on by default for anyone with the permission; this set holds who turned them off.
     private final Set<UUID> alertsOff = ConcurrentHashMap.newKeySet();
-    /** Suspect UUID to (check id to epoch millis of the last alert). */
+    /**
+     * Suspect UUID to (check id to epoch millis of the last alert).
+     */
     private final Map<UUID, Map<String, Long>> lastAlert = new ConcurrentHashMap<>();
 
     public AlertManager(Plugin plugin, Supplier<PluginConfig> config) {
@@ -34,7 +37,22 @@ public final class AlertManager {
         this.config = config;
     }
 
-    /** Sends the alert for {@code violation} unless it is rate limited. Main thread only. */
+    static String format(String template, Violation violation) {
+        String check = violation.checkId() + (violation.experimental() ? "*" : "");
+        return template
+                .replace("%player%", violation.playerName())
+                .replace("%check%", check)
+                .replace("%vl%", formatVl(violation.vl()))
+                .replace("%debug%", violation.debug());
+    }
+
+    static String formatVl(double vl) {
+        return String.format(Locale.ROOT, "%.1f", vl);
+    }
+
+    /**
+     * Sends the alert for {@code violation} unless it is rate limited. Main thread only.
+     */
     public void alert(Violation violation) {
         PluginConfig current = config.get();
         long now = System.currentTimeMillis();
@@ -53,7 +71,9 @@ public final class AlertManager {
         }
     }
 
-    /** Toggles alerts for {@code staff}. Returns {@code true} when alerts are now on. */
+    /**
+     * Toggles alerts for {@code staff}. Returns {@code true} when alerts are now on.
+     */
     public boolean toggle(UUID staff) {
         if (alertsOff.remove(staff)) {
             return true;
@@ -62,21 +82,10 @@ public final class AlertManager {
         return false;
     }
 
-    /** Drops the rate limit state of a player who left. */
+    /**
+     * Drops the rate limit state of a player who left.
+     */
     public void forget(UUID player) {
         lastAlert.remove(player);
-    }
-
-    static String format(String template, Violation violation) {
-        String check = violation.checkId() + (violation.experimental() ? "*" : "");
-        return template
-                .replace("%player%", violation.playerName())
-                .replace("%check%", check)
-                .replace("%vl%", formatVl(violation.vl()))
-                .replace("%debug%", violation.debug());
-    }
-
-    static String formatVl(double vl) {
-        return String.format(Locale.ROOT, "%.1f", vl);
     }
 }

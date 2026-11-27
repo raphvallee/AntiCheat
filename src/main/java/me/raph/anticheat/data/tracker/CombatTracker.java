@@ -31,12 +31,16 @@ public final class CombatTracker {
         attacksThisTick++;
     }
 
-    /** Epoch millis of the last attack, 0 if none yet. */
+    /**
+     * Epoch millis of the last attack, 0 if none yet.
+     */
     public long lastAttackTime() {
         return lastAttackTime;
     }
 
-    /** Milliseconds between the last two attacks, {@link Long#MAX_VALUE} after the first one. */
+    /**
+     * Milliseconds between the last two attacks, {@link Long#MAX_VALUE} after the first one.
+     */
     public long timeSinceLastAttack() {
         return timeSinceLastAttack;
     }
@@ -45,7 +49,9 @@ public final class CombatTracker {
         return lastTarget;
     }
 
-    /** Attacks during the tick of the last attack, including it. */
+    /**
+     * Attacks during the tick of the last attack, including it.
+     */
     public int attacksThisTick() {
         return attacksThisTick;
     }

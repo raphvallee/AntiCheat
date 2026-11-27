@@ -8,12 +8,16 @@ public final class MathUtil {
     private MathUtil() {
     }
 
-    /** Length of the horizontal vector {@code (x, z)}. */
+    /**
+     * Length of the horizontal vector {@code (x, z)}.
+     */
     public static double hypot(double x, double z) {
         return Math.sqrt(x * x + z * z);
     }
 
-    /** Length of the vector {@code (x, y, z)}. */
+    /**
+     * Length of the vector {@code (x, y, z)}.
+     */
     public static double length(double x, double y, double z) {
         return Math.sqrt(x * x + y * y + z * z);
     }

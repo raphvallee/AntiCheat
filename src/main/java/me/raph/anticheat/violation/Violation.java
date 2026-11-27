@@ -1,7 +1,8 @@
 package me.raph.anticheat.violation;
 
-import java.util.UUID;
 import me.raph.anticheat.check.CheckCategory;
+
+import java.util.UUID;
 
 /**
  * One failed check, passed from {@link me.raph.anticheat.check.Check#flag(String)} to {@link ViolationHandler}.

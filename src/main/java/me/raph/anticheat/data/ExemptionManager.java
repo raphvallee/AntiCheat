@@ -1,11 +1,12 @@
 package me.raph.anticheat.data;
 
-import java.util.EnumSet;
-import java.util.Set;
-import java.util.concurrent.atomic.AtomicLongArray;
 import me.raph.anticheat.check.CheckCategory;
 import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
+
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
  * Per-player exemptions. Lives inside {@link PlayerData}. The only place that decides whether a player is
@@ -24,19 +25,27 @@ public final class ExemptionManager {
     private static final Set<ExemptType> COMBAT = EnumSet.of(
             ExemptType.JOIN, ExemptType.TELEPORT, ExemptType.WORLD_CHANGE, ExemptType.GAMEMODE);
 
-    /** Epoch millis until which each type is exempt, indexed by ordinal. */
+    /**
+     * Epoch millis until which each type is exempt, indexed by ordinal.
+     */
     private final AtomicLongArray expiry = new AtomicLongArray(ALL.length);
 
-    /** Bit set (by ordinal) of the live states seen at the last refresh. */
+    /**
+     * Bit set (by ordinal) of the live states seen at the last refresh.
+     */
     private volatile int live;
 
-    /** Exempts the player for {@code type} during {@code millis} from now. Never shortens an existing exemption. */
+    /**
+     * Exempts the player for {@code type} during {@code millis} from now. Never shortens an existing exemption.
+     */
     public void exempt(ExemptType type, long millis) {
         long until = System.currentTimeMillis() + millis;
         expiry.accumulateAndGet(type.ordinal(), until, Math::max);
     }
 
-    /** Whether the player is exempt for at least one of {@code types}. */
+    /**
+     * Whether the player is exempt for at least one of {@code types}.
+     */
     public boolean isExempt(ExemptType... types) {
         long now = System.currentTimeMillis();
         int liveBits = live;
@@ -48,12 +57,16 @@ public final class ExemptionManager {
         return false;
     }
 
-    /** Whether the player is exempt for any reason at all. */
+    /**
+     * Whether the player is exempt for any reason at all.
+     */
     public boolean isExemptAny() {
         return isExempt(ALL);
     }
 
-    /** Whether checks of {@code category} should ignore this player right now. */
+    /**
+     * Whether checks of {@code category} should ignore this player right now.
+     */
     public boolean isExempt(CheckCategory category) {
         return switch (category) {
             case COMBAT -> {

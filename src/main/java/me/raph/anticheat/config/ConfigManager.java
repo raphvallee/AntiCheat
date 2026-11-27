@@ -16,7 +16,9 @@ public final class ConfigManager {
         this.current = read();
     }
 
-    /** Re-reads {@code config.yml}. Main thread only. */
+    /**
+     * Re-reads {@code config.yml}. Main thread only.
+     */
     public PluginConfig reload() {
         current = read();
         return current;

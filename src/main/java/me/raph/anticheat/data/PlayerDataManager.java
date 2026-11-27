@@ -1,5 +1,12 @@
 package me.raph.anticheat.data;
 
+import me.raph.anticheat.check.CheckRegistry;
+import me.raph.anticheat.config.PluginConfig;
+import me.raph.anticheat.violation.Violation;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
+import org.jspecify.annotations.Nullable;
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
@@ -7,12 +14,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import me.raph.anticheat.check.CheckRegistry;
-import me.raph.anticheat.config.PluginConfig;
-import me.raph.anticheat.violation.Violation;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.Plugin;
-import org.jspecify.annotations.Nullable;
 
 /**
  * Owns the {@link PlayerData} of every online player.
@@ -35,7 +36,9 @@ public final class PlayerDataManager {
         this.registry = registry;
     }
 
-    /** Creates (or replaces) the data of {@code player}. Main thread only. */
+    /**
+     * Creates (or replaces) the data of {@code player}. Main thread only.
+     */
     public PlayerData create(Player player) {
         PlayerData data = new PlayerData(player, plugin, config, violationSink, registry);
         data.refreshPermissions();
@@ -46,7 +49,9 @@ public final class PlayerDataManager {
         return data;
     }
 
-    /** Drops the data of {@code player}. */
+    /**
+     * Drops the data of {@code player}.
+     */
     public void remove(Player player) {
         players.remove(player.getUniqueId());
         plugin.getSLF4JLogger().info("Removed data for {} ({} tracked)", player.getName(), players.size());
@@ -72,7 +77,9 @@ public final class PlayerDataManager {
         players.clear();
     }
 
-    /** Called every tick: refreshes live exemptions, then dispatches the tick to the checks. Main thread only. */
+    /**
+     * Called every tick: refreshes live exemptions, then dispatches the tick to the checks. Main thread only.
+     */
     public void tick() {
         for (PlayerData data : players.values()) {
             data.exemptions().refresh(data.player());
@@ -80,7 +87,9 @@ public final class PlayerDataManager {
         }
     }
 
-    /** Called every second: refreshes cached permissions and runs VL decay at the configured interval. Main thread only. */
+    /**
+     * Called every second: refreshes cached permissions and runs VL decay at the configured interval. Main thread only.
+     */
     public void secondTick() {
         PluginConfig current = config.get();
         boolean decay = ++secondsSinceDecay >= current.decayIntervalSeconds();

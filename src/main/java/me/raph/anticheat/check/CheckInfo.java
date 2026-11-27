@@ -1,10 +1,6 @@
 package me.raph.anticheat.check;
 
-import java.lang.annotation.Documented;
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import java.lang.annotation.*;
 
 /**
  * Describes a check. Every concrete {@link Check} subclass must carry this annotation,
@@ -25,16 +21,24 @@ import java.lang.annotation.Target;
 @Target(ElementType.TYPE)
 public @interface CheckInfo {
 
-    /** Name of the check family, for example {@code "Speed"}. */
+    /**
+     * Name of the check family, for example {@code "Speed"}.
+     */
     String name();
 
-    /** Variant letter inside the family, for example {@code "A"}, {@code "B"}. */
+    /**
+     * Variant letter inside the family, for example {@code "A"}, {@code "B"}.
+     */
     String type() default "A";
 
-    /** Category, which also selects the exemptions that apply. */
+    /**
+     * Category, which also selects the exemptions that apply.
+     */
     CheckCategory category();
 
-    /** One line, human readable explanation of what the check detects. */
+    /**
+     * One line, human readable explanation of what the check detects.
+     */
     String description();
 
     /**

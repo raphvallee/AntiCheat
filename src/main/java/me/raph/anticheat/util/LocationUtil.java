@@ -14,13 +14,21 @@ import org.bukkit.util.BoundingBox;
  */
 public final class LocationUtil {
 
-    /** How far below the feet the ground probe reaches. */
+    /**
+     * How far below the feet the ground probe reaches.
+     */
     private static final double GROUND_PROBE = 0.03;
-    /** Shrinks probes horizontally so blocks the player is only touching from the side do not count. */
+    /**
+     * Shrinks probes horizontally so blocks the player is only touching from the side do not count.
+     */
     private static final double SKIN = 0.001;
-    /** Horizontal reach of the body scan (liquids, climbables, cobwebs, honey). */
+    /**
+     * Horizontal reach of the body scan (liquids, climbables, cobwebs, honey).
+     */
     private static final double BODY_EXPAND = 0.1;
-    /** Horizontal reach of the stairs and slab scan. */
+    /**
+     * Horizontal reach of the stairs and slab scan.
+     */
     private static final double STEP_EXPAND = 0.3;
 
     private LocationUtil() {
@@ -38,7 +46,9 @@ public final class LocationUtil {
         return world.hasCollisionsIn(probe);
     }
 
-    /** Is there collision right above the player's head? */
+    /**
+     * Is there collision right above the player's head?
+     */
     public static boolean isHeadBlocked(World world, Location at, double width, double height) {
         double half = width / 2.0 - SKIN;
         double top = at.getY() + height;
@@ -49,21 +59,8 @@ public final class LocationUtil {
     }
 
     /**
-     * Blocks that change movement physics around a player standing at {@code at}.
-     *
-     * @param ice       ice of any kind under the feet
-     * @param soulSand  soul sand or soul soil under the feet
-     * @param step      stairs or slabs under or next to the player
-     * @param liquid    water, lava, bubble column or a waterlogged block in the body
-     * @param climbable ladder, vine, scaffolding or other climbable in the body or under the feet
-     * @param web       cobweb, powder snow, sweet berry bush or honey block in or next to the body or under the feet
-     * @param bounce    slime block or bed under the feet
+     * Scans the blocks around the player. Unloaded chunks are skipped.
      */
-    public record Surroundings(boolean ice, boolean soulSand, boolean step, boolean liquid,
-                               boolean climbable, boolean web, boolean bounce) {
-    }
-
-    /** Scans the blocks around the player. Unloaded chunks are skipped. */
     public static Surroundings scan(World world, Location at, double width, double height) {
         double x = at.getX();
         double y = at.getY();
@@ -144,12 +141,29 @@ public final class LocationUtil {
                 || type == Material.SWEET_BERRY_BUSH || type == Material.HONEY_BLOCK;
     }
 
-    /** Does the block cell {@code [cell, cell + 1)} overlap {@code [min, max]}? */
+    /**
+     * Does the block cell {@code [cell, cell + 1)} overlap {@code [min, max]}?
+     */
     private static boolean overlaps(int cell, double min, double max) {
         return cell + 1 > min && cell <= max;
     }
 
     private static int floor(double value) {
         return (int) Math.floor(value);
+    }
+
+    /**
+     * Blocks that change movement physics around a player standing at {@code at}.
+     *
+     * @param ice       ice of any kind under the feet
+     * @param soulSand  soul sand or soul soil under the feet
+     * @param step      stairs or slabs under or next to the player
+     * @param liquid    water, lava, bubble column or a waterlogged block in the body
+     * @param climbable ladder, vine, scaffolding or other climbable in the body or under the feet
+     * @param web       cobweb, powder snow, sweet berry bush or honey block in or next to the body or under the feet
+     * @param bounce    slime block or bed under the feet
+     */
+    public record Surroundings(boolean ice, boolean soulSand, boolean step, boolean liquid,
+                               boolean climbable, boolean web, boolean bounce) {
     }
 }

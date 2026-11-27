@@ -1,6 +1,5 @@
 package me.raph.anticheat.check.impl.combat;
 
-import java.util.Locale;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.check.CheckInfo;
@@ -9,6 +8,8 @@ import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.update.AttackUpdate;
 import me.raph.anticheat.update.Box;
 import me.raph.anticheat.util.MathUtil;
+
+import java.util.Locale;
 
 /**
  * Melee attacks from further away than survival reach.
@@ -23,10 +24,14 @@ public final class ReachA extends Check implements CombatHandler {
 
     private static final double MAX_REACH = 3.1;
     private static final double HITBOX_EXPAND = 0.1;
-    /** Ping above this is treated as this, so very laggy players cannot get an unlimited allowance. */
+    /**
+     * Ping above this is treated as this, so very laggy players cannot get an unlimited allowance.
+     */
     private static final int MAX_PING_MS = 500;
     private static final double MS_PER_TICK = 50.0;
-    /** The client draws other entities a couple of ticks behind their real position. */
+    /**
+     * The client draws other entities a couple of ticks behind their real position.
+     */
     private static final double INTERPOLATION_TICKS = 2.0;
 
     private static final double BUFFER_DECAY = 0.5;

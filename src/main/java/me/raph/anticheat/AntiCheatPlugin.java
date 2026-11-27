@@ -1,6 +1,5 @@
 package me.raph.anticheat;
 
-import java.util.Objects;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
@@ -16,6 +15,8 @@ import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
+
+import java.util.Objects;
 
 /**
  * Plugin entry point. Only builds and wires the managers, no logic lives here.

@@ -1,15 +1,5 @@
 package me.raph.anticheat.check;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.function.Function;
 import me.raph.anticheat.TestFixtures;
 import me.raph.anticheat.check.handler.TickHandler;
 import me.raph.anticheat.config.CheckConfig;
@@ -19,58 +9,15 @@ import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.violation.Violation;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Function;
+
+import static org.junit.jupiter.api.Assertions.*;
+
 class CheckTest {
-
-    @CheckInfo(name = "Test", type = "B", category = CheckCategory.MOVEMENT, description = "test", maxBuffer = 3)
-    static final class TestCheck extends Check {
-        TestCheck(PlayerData data) {
-            super(data);
-        }
-
-        boolean addBuffer(double amount) {
-            return increaseBuffer(amount);
-        }
-
-        void removeBuffer(double amount) {
-            decreaseBuffer(amount);
-        }
-
-        void fail(String debug) {
-            flag(debug);
-        }
-    }
-
-    static final class NoInfoCheck extends Check {
-        NoInfoCheck(PlayerData data) {
-            super(data);
-        }
-    }
-
-    @CheckInfo(name = "Broken", category = CheckCategory.PLAYER, description = "always throws")
-    static final class BrokenTickCheck extends Check implements TickHandler {
-        BrokenTickCheck(PlayerData data) {
-            super(data);
-        }
-
-        @Override
-        public void handleTick() {
-            throw new IllegalStateException("boom");
-        }
-    }
-
-    @CheckInfo(name = "Counting", category = CheckCategory.PLAYER, description = "counts ticks")
-    static final class CountingTickCheck extends Check implements TickHandler {
-        int ticks;
-
-        CountingTickCheck(PlayerData data) {
-            super(data);
-        }
-
-        @Override
-        public void handleTick() {
-            ticks++;
-        }
-    }
 
     private final List<Violation> violations = new ArrayList<>();
 
@@ -199,5 +146,56 @@ class CheckTest {
         assertTrue(broken.hasFailed());
         assertFalse(broken.isActive());
         assertEquals(2, counting.ticks);
+    }
+
+    @CheckInfo(name = "Test", type = "B", category = CheckCategory.MOVEMENT, description = "test", maxBuffer = 3)
+    static final class TestCheck extends Check {
+        TestCheck(PlayerData data) {
+            super(data);
+        }
+
+        boolean addBuffer(double amount) {
+            return increaseBuffer(amount);
+        }
+
+        void removeBuffer(double amount) {
+            decreaseBuffer(amount);
+        }
+
+        void fail(String debug) {
+            flag(debug);
+        }
+    }
+
+    static final class NoInfoCheck extends Check {
+        NoInfoCheck(PlayerData data) {
+            super(data);
+        }
+    }
+
+    @CheckInfo(name = "Broken", category = CheckCategory.PLAYER, description = "always throws")
+    static final class BrokenTickCheck extends Check implements TickHandler {
+        BrokenTickCheck(PlayerData data) {
+            super(data);
+        }
+
+        @Override
+        public void handleTick() {
+            throw new IllegalStateException("boom");
+        }
+    }
+
+    @CheckInfo(name = "Counting", category = CheckCategory.PLAYER, description = "counts ticks")
+    static final class CountingTickCheck extends Check implements TickHandler {
+        int ticks;
+
+        CountingTickCheck(PlayerData data) {
+            super(data);
+        }
+
+        @Override
+        public void handleTick() {
+            ticks++;
+        }
     }
 }

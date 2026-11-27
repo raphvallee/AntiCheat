@@ -11,7 +11,9 @@ public record Box(double minX, double minY, double minZ, double maxX, double max
         return new Box(box.getMinX(), box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(), box.getMaxZ());
     }
 
-    /** A copy grown by {@code amount} on every side. */
+    /**
+     * A copy grown by {@code amount} on every side.
+     */
     public Box expand(double amount) {
         return new Box(minX - amount, minY - amount, minZ - amount, maxX + amount, maxY + amount, maxZ + amount);
     }
