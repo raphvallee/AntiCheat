@@ -1,0 +1,142 @@
+# AntiCheat
+
+A small, modular anticheat core for Paper 26.3 (Java 25). It ships three conservative reference checks
+(`SpeedA`, `FlyA`, `ReachA`) and a framework that makes adding more checks a one class job.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design rules every contribution must follow.
+
+## Build
+
+```sh
+./gradlew build
+```
+
+The plugin jar is written to `build/libs/AntiCheat-<version>.jar`. The build also runs the unit tests
+(JUnit 5) in `src/test`.
+
+Requirements: nothing to install. Gradle downloads a Java 25 toolchain if none is found.
+
+## Run a test server
+
+```sh
+./gradlew runServer
+```
+
+This downloads Paper 26.3, starts it in `run/` with the plugin installed and the EULA accepted.
+Join on `localhost:25565`, then `op` yourself from the console.
+
+Useful in game:
+
+| Command | What it does |
+|---|---|
+| `/ac alerts` | Toggle your own alerts (on by default with `anticheat.alerts`) |
+| `/ac info <player>` | Show VL, buffer and state of every check for that player |
+| `/ac debug <player> <checkId>` | Stream that check's per-move values and flags to you |
+| `/ac debug <player> off` | Stop debugging that player |
+| `/ac reload` | Re-read `config.yml` and update enabled flags without rejoining |
+
+To see a check fire without a cheat client, cheat with vanilla tools the checks do not account for, for example
+`/attribute @s minecraft:movement_speed base set 0.3` for `SpeedA` (the check uses vanilla base speed plus the
+Speed effect, not the attribute). `FlyA` and `ReachA` need a modified client, or `/ac debug` to watch the
+values they compute while you play normally.
+
+Violations are appended to `run/plugins/AntiCheat/violations.log`.
+
+## Permissions
+
+| Permission | Default | Meaning |
+|---|---|---|
+| `anticheat.command` | op | Use `/ac` |
+| `anticheat.alerts` | op | Receive alerts |
+| `anticheat.bypass` | false | Never flagged |
+
+## Configuration
+
+`plugins/AntiCheat/config.yml` is generated on first start with comments. Per check:
+
+```yaml
+checks:
+  SpeedA:
+    enabled: true
+    punishments:
+      10: "kick %player% Unfair advantage"   # runs once each time the VL goes past 10
+```
+
+A check without a section is enabled and never punishes.
+
+## How to add a new check
+
+1. Create one class under `check/impl/<category>/`, annotated with `@CheckInfo`, extending `Check` and
+   implementing one or more handler interfaces (`MovementHandler`, `CombatHandler`, `TickHandler`).
+2. Add one line to `CheckRegistry.defaults()`.
+3. Optionally add a section to `config.yml` (punishments).
+
+Nothing else changes: no listener, no registration, no map of players. Every player gets their own instance,
+so plain fields are per-player state.
+
+Complete example, a check that flags players who jump higher than vanilla allows:
+
+```java
+package me.raph.anticheat.check.impl.movement;
+
+import java.util.Locale;
+import me.raph.anticheat.check.Check;
+import me.raph.anticheat.check.CheckCategory;
+import me.raph.anticheat.check.CheckInfo;
+import me.raph.anticheat.check.handler.MovementHandler;
+import me.raph.anticheat.data.PlayerData;
+import me.raph.anticheat.update.MoveUpdate;
+
+@CheckInfo(name = "Jump", type = "A", category = CheckCategory.MOVEMENT,
+        description = "Jumps higher than vanilla", experimental = true)
+public final class JumpA extends Check implements MovementHandler {
+
+    /** Vanilla jump velocity, plus 0.1 per Jump Boost level. */
+    private static final double JUMP_VELOCITY = 0.42;
+
+    public JumpA(PlayerData data) {
+        super(data);
+    }
+
+    @Override
+    public void handleMove(MoveUpdate update) {
+        // Only the move that leaves the ground, and never while exempt (teleport, velocity, flight...).
+        if (isExempt() || !update.lastOnGround() || update.onGround() || update.deltaY() <= 0) {
+            return;
+        }
+        double limit = JUMP_VELOCITY + 0.1 * update.environment().jumpBoostLevel() + 0.01;
+        if (isDebugging()) {
+            debug(String.format(Locale.ROOT, "dy=%.4f limit=%.4f", update.deltaY(), limit));
+        }
+
+        if (update.deltaY() > limit && update.environment().ticksSinceStep() > 10) {
+            if (increaseBuffer(1.0)) {
+                flag(String.format(Locale.ROOT, "dy=%.3f limit=%.3f", update.deltaY(), limit));
+            }
+        } else {
+            decreaseBuffer(0.25);
+        }
+    }
+}
+```
+
+Then in `CheckRegistry`:
+
+```java
+return new CheckRegistry(List.of(
+        SpeedA::new,
+        FlyA::new,
+        ReachA::new,
+        JumpA::new
+));
+```
+
+Its id is `JumpA` (name + type): that is the `config.yml` key and the name used by `/ac debug`.
+
+Tips:
+
+- Need data that is not in the update record? Add a field to `MoveUpdate` / `AttackUpdate` and fill it in the
+  tracker or listener. Never read Bukkit state from a check.
+- Call `isExempt()` first so the buffer does not fill while the player is exempt.
+- Use the buffer for anything noisy. Prefer missing a cheater over flagging a legit player.
+- `flag()` only reports. Kicking and banning are configured as punishments.

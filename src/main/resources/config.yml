@@ -1,0 +1,35 @@
+# AntiCheat configuration. Apply changes with /ac reload.
+
+alerts:
+  # Sent to players with the anticheat.alerts permission who have alerts on (/ac alerts).
+  # Uses & colour codes. Placeholders: %player%, %check%, %vl%, %debug%
+  format: "&c[AC] &f%player% &7failed &c%check% &7(x%vl%) &8%debug%"
+  # Minimum time between two alerts for the same player and check, in milliseconds.
+  cooldown-ms: 500
+
+violation-decay:
+  # How often every check's VL goes down, in seconds.
+  interval-seconds: 1
+  # How much VL is removed each time.
+  amount: 0.25
+
+# One section per check id (name + type). A check without a section is enabled and never punishes.
+checks:
+  SpeedA:
+    enabled: true
+    # VL threshold: console command. Runs once each time the VL goes up past the threshold.
+    # A list of commands is also accepted. Placeholders: %player%, %check%, %vl%
+    punishments:
+      10: "kick %player% Unfair advantage"
+  FlyA:
+    enabled: true
+    punishments:
+      15: "kick %player% Unfair advantage"
+  ReachA:
+    enabled: true
+    punishments:
+      10: "kick %player% Unfair advantage"
+
+logging:
+  # Append every violation to plugins/AntiCheat/violations.log
+  file: true

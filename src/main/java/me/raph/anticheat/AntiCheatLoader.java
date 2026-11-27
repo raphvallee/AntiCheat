@@ -1,4 +1,4 @@
-package me.raph.antiCheat;
+package me.raph.anticheat;
 
 import io.papermc.paper.plugin.loader.PluginClasspathBuilder;
 import io.papermc.paper.plugin.loader.PluginLoader;

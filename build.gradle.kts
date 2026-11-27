@@ -1,3 +1,5 @@
+import xyz.jpenilla.resourcefactory.bukkit.Permission
+
 plugins {
     id("java-library")
     alias(libs.plugins.run.paper)
@@ -11,12 +13,43 @@ repositories {
 
 dependencies {
     compileOnly(libs.paper.api)
+
+    // The Paper API is needed at test runtime too, because tests build PlayerData around a proxied Player.
+    testImplementation(libs.paper.api)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 bukkitPluginYaml {
-    main = "me.raph.antiCheat.AntiCheat"
-    paperPluginLoader = "me.raph.antiCheat.AntiCheatLoader"
+    name = "AntiCheat"
+    main = "me.raph.anticheat.AntiCheatPlugin"
+    paperPluginLoader = "me.raph.anticheat.AntiCheatLoader"
     apiVersion = "26.3"
+    description = "Modular anticheat core framework"
+
+    commands {
+        register("ac") {
+            description = "AntiCheat management command"
+            usage = "/ac <alerts|info|debug|reload>"
+            permission = "anticheat.command"
+        }
+    }
+
+    permissions {
+        register("anticheat.alerts") {
+            description = "Receive anticheat alerts"
+            default = Permission.Default.OP
+        }
+        register("anticheat.bypass") {
+            description = "Never checked by the anticheat"
+            default = Permission.Default.FALSE
+        }
+        register("anticheat.command") {
+            description = "Use /ac"
+            default = Permission.Default.OP
+        }
+    }
 }
 
 java {
@@ -24,6 +57,15 @@ java {
 }
 
 tasks {
+    withType<JavaCompile>().configureEach {
+        options.encoding = "UTF-8"
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-processing", "-Xlint:-serial"))
+    }
+
+    test {
+        useJUnitPlatform()
+    }
+
     runServer {
         minecraftVersion(libs.versions.minecraft.get())
         jvmArgs("-Xms4G", "-Xmx4G", "-Dcom.mojang.eula.agree=true")
