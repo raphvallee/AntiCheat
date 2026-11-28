@@ -24,6 +24,7 @@ public record AttackUpdate(
         int attacksThisTick,
         int attackerPingMs,
         double attackerMovement,
-        double targetMovement
+        double targetMovement,
+        double attackerReach
 ) {
 }

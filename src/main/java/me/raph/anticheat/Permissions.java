@@ -1,0 +1,12 @@
+package me.raph.anticheat;
+
+public final class Permissions {
+
+    public static final String ALERTS = "anticheat.alerts";
+    public static final String BYPASS = "anticheat.bypass";
+    public static final String COMMAND = "anticheat.command";
+    public static final String DEBUG = "anticheat.debug";
+
+    private Permissions() {
+    }
+}

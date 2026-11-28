@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.Function;
+import static me.raph.anticheat.check.CheckRegistry.entry;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -21,7 +21,7 @@ class CheckTest {
 
     private final List<Violation> violations = new ArrayList<>();
 
-    private PlayerData data(PluginConfig config, boolean bypass, List<Function<PlayerData, Check>> checks) {
+    private PlayerData data(PluginConfig config, boolean bypass, List<CheckRegistry.Entry> checks) {
         PlayerData data = new PlayerData(TestFixtures.player("Steve", bypass), TestFixtures.plugin(),
                 () -> config, violations::add, new CheckRegistry(checks));
         data.refreshPermissions();
@@ -29,7 +29,7 @@ class CheckTest {
     }
 
     private TestCheck testCheck(PluginConfig config, boolean bypass) {
-        return (TestCheck) data(config, bypass, List.of(TestCheck::new)).checks().getFirst();
+        return (TestCheck) data(config, bypass, List.of(entry(TestCheck.class, TestCheck::new))).checks().getFirst();
     }
 
     private TestCheck testCheck() {
@@ -45,6 +45,41 @@ class CheckTest {
     @Test
     void idIsNamePlusType() {
         assertEquals("TestB", testCheck().id());
+        assertEquals("TestB", Check.idOf(TestCheck.class));
+    }
+
+    @Test
+    void registryKnowsIdsWithoutInstances() {
+        CheckRegistry registry = new CheckRegistry(List.of(
+                entry(TestCheck.class, TestCheck::new), entry(CountingTickCheck.class, CountingTickCheck::new)));
+        assertEquals(List.of("TestB", "CountingA"), registry.ids());
+    }
+
+    @Test
+    void registryRejectsDuplicateIds() {
+        assertThrows(IllegalStateException.class, () -> new CheckRegistry(List.of(
+                entry(TestCheck.class, TestCheck::new), entry(TestCheck.class, TestCheck::new))));
+    }
+
+    @Test
+    void registryRejectsMissingCheckInfo() {
+        assertThrows(IllegalStateException.class, () -> new CheckRegistry(List.of(entry(NoInfoCheck.class, NoInfoCheck::new))));
+    }
+
+    @Test
+    void configLookupIsCaseInsensitive() {
+        PluginConfig config = new PluginConfig(PluginConfig.DEFAULT_ALERT_FORMAT, 0, 1, 0.25, false,
+                Map.of("testb", new CheckConfig(false, new TreeMap<>())));
+        assertFalse(testCheck(config, false).isEnabled());
+    }
+
+    @Test
+    void restoredVlIsNeverNegative() {
+        TestCheck check = testCheck();
+        check.restoreVl(4.5);
+        assertEquals(4.5, check.vl(), 1e-9);
+        check.restoreVl(-2);
+        assertEquals(0.0, check.vl(), 1e-9);
     }
 
     @Test
@@ -136,7 +171,9 @@ class CheckTest {
 
     @Test
     void throwingCheckIsDisabledWithoutBreakingOthers() {
-        PlayerData data = data(PluginConfig.defaults(), false, List.of(BrokenTickCheck::new, CountingTickCheck::new));
+        PlayerData data = data(PluginConfig.defaults(), false, List.of(
+                entry(BrokenTickCheck.class, BrokenTickCheck::new),
+                entry(CountingTickCheck.class, CountingTickCheck::new)));
         Check broken = data.checks().get(0);
         CountingTickCheck counting = (CountingTickCheck) data.checks().get(1);
 

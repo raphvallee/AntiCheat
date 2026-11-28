@@ -1,5 +1,6 @@
 package me.raph.anticheat.data;
 
+import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.violation.Violation;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -20,20 +22,37 @@ import java.util.function.Supplier;
  */
 public final class PlayerDataManager {
 
+    public static final long JOIN_EXEMPT_MS = 3000L;
+
+    static final long SAVED_VL_RETENTION_MS = 30L * 60L * 1000L;
+
     private final Map<UUID, PlayerData> players = new ConcurrentHashMap<>();
+    private final Map<UUID, SavedVl> savedVl = new ConcurrentHashMap<>();
     private final Plugin plugin;
     private final Supplier<PluginConfig> config;
     private final Consumer<Violation> violationSink;
     private final CheckRegistry registry;
+    private final LongSupplier clock;
 
     private int secondsSinceDecay;
 
     public PlayerDataManager(Plugin plugin, Supplier<PluginConfig> config,
                              Consumer<Violation> violationSink, CheckRegistry registry) {
+        this(plugin, config, violationSink, registry, System::currentTimeMillis);
+    }
+
+    PlayerDataManager(Plugin plugin, Supplier<PluginConfig> config,
+                      Consumer<Violation> violationSink, CheckRegistry registry, LongSupplier clock) {
         this.plugin = plugin;
         this.config = config;
         this.violationSink = violationSink;
         this.registry = registry;
+        this.clock = clock;
+    }
+
+    static double offlineDecay(long elapsedMs, PluginConfig config) {
+        double intervals = Math.max(0L, elapsedMs) / 1000.0 / config.decayIntervalSeconds();
+        return Math.floor(intervals) * config.decayAmount();
     }
 
     /**
@@ -43,7 +62,12 @@ public final class PlayerDataManager {
         PlayerData data = new PlayerData(player, plugin, config, violationSink, registry);
         data.refreshPermissions();
         data.exemptions().refresh(player);
-        players.put(player.getUniqueId(), data);
+        data.exemptions().exempt(ExemptType.JOIN, JOIN_EXEMPT_MS);
+        restoreVl(data);
+        PlayerData previous = players.put(player.getUniqueId(), data);
+        if (previous != null) {
+            previous.markRemoved();
+        }
         // TODO(decision): logged at info so leaks are easy to spot while testing; lower to debug once stable.
         plugin.getSLF4JLogger().info("Created data for {} ({} tracked)", player.getName(), players.size());
         return data;
@@ -53,8 +77,29 @@ public final class PlayerDataManager {
      * Drops the data of {@code player}.
      */
     public void remove(Player player) {
-        players.remove(player.getUniqueId());
+        PlayerData data = players.remove(player.getUniqueId());
+        if (data != null) {
+            data.markRemoved();
+            Map<String, Double> vl = data.vlSnapshot();
+            if (!vl.isEmpty()) {
+                savedVl.put(data.uuid(), new SavedVl(Map.copyOf(vl), clock.getAsLong()));
+            }
+        }
         plugin.getSLF4JLogger().info("Removed data for {} ({} tracked)", player.getName(), players.size());
+    }
+
+    private void restoreVl(PlayerData data) {
+        SavedVl saved = savedVl.remove(data.uuid());
+        if (saved == null) {
+            return;
+        }
+        double decayed = offlineDecay(clock.getAsLong() - saved.savedAt(), config.get());
+        for (Map.Entry<String, Double> entry : saved.vl().entrySet()) {
+            Check check = data.check(entry.getKey());
+            if (check != null) {
+                check.restoreVl(entry.getValue() - decayed);
+            }
+        }
     }
 
     public @Nullable PlayerData get(Player player) {
@@ -86,8 +131,16 @@ public final class PlayerDataManager {
         return players.size();
     }
 
+    int savedVlCount() {
+        return savedVl.size();
+    }
+
     public void clear() {
+        for (PlayerData data : players.values()) {
+            data.markRemoved();
+        }
         players.clear();
+        savedVl.clear();
     }
 
     /**
@@ -115,5 +168,21 @@ public final class PlayerDataManager {
                 data.decay(current.decayAmount());
             }
         }
+        pruneSavedVl(current);
+    }
+
+    void pruneSavedVl(PluginConfig current) {
+        long now = clock.getAsLong();
+        savedVl.values().removeIf(saved -> {
+            long elapsed = now - saved.savedAt();
+            if (elapsed >= SAVED_VL_RETENTION_MS) {
+                return true;
+            }
+            double decayed = offlineDecay(elapsed, current);
+            return saved.vl().values().stream().allMatch(vl -> vl - decayed <= 0.0);
+        });
+    }
+
+    private record SavedVl(Map<String, Double> vl, long savedAt) {
     }
 }

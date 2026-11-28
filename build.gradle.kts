@@ -43,6 +43,10 @@ bukkitPluginYaml {
             description = "Use /ac"
             default = Permission.Default.OP
         }
+        register("anticheat.debug") {
+            description = "Use /ac debug. A player with an open debug session is never punished"
+            default = Permission.Default.OP
+        }
     }
 }
 

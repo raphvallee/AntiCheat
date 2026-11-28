@@ -1,5 +1,6 @@
 package me.raph.anticheat.violation;
 
+import me.raph.anticheat.Permissions;
 import me.raph.anticheat.config.PluginConfig;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -18,7 +19,7 @@ import java.util.function.Supplier;
  */
 public final class AlertManager {
 
-    public static final String PERMISSION = "anticheat.alerts";
+    public static final String PERMISSION = Permissions.ALERTS;
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
 
@@ -56,12 +57,16 @@ public final class AlertManager {
     public void alert(Violation violation) {
         PluginConfig current = config.get();
         long now = System.currentTimeMillis();
-        Map<String, Long> perCheck = lastAlert.computeIfAbsent(violation.playerId(), id -> new ConcurrentHashMap<>());
-        Long last = perCheck.get(violation.checkId());
-        if (last != null && now - last < current.alertCooldownMs()) {
-            return;
+        Map<String, Long> perCheck = plugin.getServer().getPlayer(violation.playerId()) != null
+                ? lastAlert.computeIfAbsent(violation.playerId(), id -> new ConcurrentHashMap<>())
+                : lastAlert.get(violation.playerId());
+        if (perCheck != null) {
+            Long last = perCheck.get(violation.checkId());
+            if (last != null && now - last < current.alertCooldownMs()) {
+                return;
+            }
+            perCheck.put(violation.checkId(), now);
         }
-        perCheck.put(violation.checkId(), now);
 
         Component message = LEGACY.deserialize(format(current.alertFormat(), violation));
         for (Player staff : plugin.getServer().getOnlinePlayers()) {

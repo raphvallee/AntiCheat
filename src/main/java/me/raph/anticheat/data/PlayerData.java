@@ -14,12 +14,16 @@ import me.raph.anticheat.util.MainThread;
 import me.raph.anticheat.violation.Violation;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import me.raph.anticheat.Permissions;
+import org.bukkit.Server;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -54,11 +58,14 @@ public final class PlayerData {
     private final List<CombatHandler> combatHandlers;
     private final List<TickHandler> tickHandlers;
 
+    public static final UUID CONSOLE = new UUID(0L, 0L);
+
     private volatile boolean bypass;
+    private volatile boolean removed;
     /**
      * Viewer to the ids of the checks they are debugging on this player.
      */
-    private final Map<CommandSender, Set<String>> debugViewers = new ConcurrentHashMap<>();
+    private final Map<UUID, Set<String>> debugViewers = new ConcurrentHashMap<>();
 
     /**
      * @param player        the player
@@ -105,6 +112,9 @@ public final class PlayerData {
     public void handleMove(MoveUpdate update) {
         for (MovementHandler handler : movementHandlers) {
             Check check = (Check) handler;
+            if (removed) {
+                return;
+            }
             if (!check.isActive()) {
                 continue;
             }
@@ -122,6 +132,9 @@ public final class PlayerData {
     public void handleAttack(AttackUpdate update) {
         for (CombatHandler handler : combatHandlers) {
             Check check = (Check) handler;
+            if (removed) {
+                return;
+            }
             if (!check.isActive()) {
                 continue;
             }
@@ -139,6 +152,9 @@ public final class PlayerData {
     public void handleTick() {
         for (TickHandler handler : tickHandlers) {
             Check check = (Check) handler;
+            if (removed) {
+                return;
+            }
             if (!check.isActive()) {
                 continue;
             }
@@ -165,6 +181,9 @@ public final class PlayerData {
      * Called by {@link Check#flag(String)}.
      */
     public void reportViolation(Violation violation) {
+        if (removed) {
+            return;
+        }
         violationSink.accept(violation);
     }
 
@@ -191,15 +210,22 @@ public final class PlayerData {
         if (debugViewers.isEmpty()) {
             return;
         }
+        Server server = plugin.getServer();
+        if (server == null) {
+            return;
+        }
         Component named = null;
         Component self = null;
-        for (Map.Entry<CommandSender, Set<String>> entry : debugViewers.entrySet()) {
+        for (Map.Entry<UUID, Set<String>> entry : debugViewers.entrySet()) {
             if (!entry.getValue().contains(check.id())) {
                 continue;
             }
-            CommandSender viewer = entry.getKey();
+            CommandSender viewer = resolveViewer(server, entry.getKey());
+            if (viewer == null) {
+                continue;
+            }
             Component line;
-            if (viewer instanceof Player p && p.getUniqueId().equals(uuid)) {
+            if (entry.getKey().equals(uuid)) {
                 if (self == null) {
                     self = debugLine("[" + check.id() + "] ", message);
                 }
@@ -214,6 +240,20 @@ public final class PlayerData {
         }
     }
 
+    private static @Nullable CommandSender resolveViewer(Server server, UUID key) {
+        return key.equals(CONSOLE) ? server.getConsoleSender() : server.getPlayer(key);
+    }
+
+    public static @Nullable UUID viewerKey(CommandSender sender) {
+        if (sender instanceof Player player) {
+            return player.getUniqueId();
+        }
+        if (sender instanceof ConsoleCommandSender) {
+            return CONSOLE;
+        }
+        return null;
+    }
+
     private static Component debugLine(String prefix, String message) {
         return Component.text(prefix, NamedTextColor.DARK_AQUA).append(Component.text(message, NamedTextColor.GRAY));
     }
@@ -222,7 +262,8 @@ public final class PlayerData {
      * The ids of the checks {@code viewer} is debugging on this player, in check order. Empty if none.
      */
     public List<String> debuggedBy(CommandSender viewer) {
-        Set<String> watched = debugViewers.get(viewer);
+        UUID key = viewerKey(viewer);
+        Set<String> watched = key == null ? null : debugViewers.get(key);
         if (watched == null || watched.isEmpty()) {
             return List.of();
         }
@@ -238,15 +279,24 @@ public final class PlayerData {
     /**
      * Streams the debug lines of {@code check} to {@code viewer}, on top of what they already watch.
      */
-    public void startDebug(CommandSender viewer, Check check) {
-        debugViewers.computeIfAbsent(viewer, k -> ConcurrentHashMap.newKeySet()).add(check.id());
+    public boolean startDebug(CommandSender viewer, Check check) {
+        UUID key = viewerKey(viewer);
+        if (key == null || removed) {
+            return false;
+        }
+        debugViewers.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet()).add(check.id());
+        return true;
     }
 
     /**
      * Stops streaming {@code check} to {@code viewer}. Other checks they watch keep streaming.
      */
     public void stopDebug(CommandSender viewer, Check check) {
-        debugViewers.computeIfPresent(viewer, (k, watched) -> {
+        UUID key = viewerKey(viewer);
+        if (key == null) {
+            return;
+        }
+        debugViewers.computeIfPresent(key, (k, watched) -> {
             watched.remove(check.id());
             return watched.isEmpty() ? null : watched;
         });
@@ -256,12 +306,7 @@ public final class PlayerData {
      * Whether the player with this UUID is debugging at least one check on this player.
      */
     public boolean hasDebugViewer(UUID viewerId) {
-        for (CommandSender viewer : debugViewers.keySet()) {
-            if (viewer instanceof Player player && player.getUniqueId().equals(viewerId)) {
-                return true;
-            }
-        }
-        return false;
+        return debugViewers.containsKey(viewerId);
     }
 
     /**
@@ -270,14 +315,42 @@ public final class PlayerData {
      * @return whether {@code viewer} was debugging anything
      */
     public boolean stopDebug(CommandSender viewer) {
-        return debugViewers.remove(viewer) != null;
+        UUID key = viewerKey(viewer);
+        return key != null && stopDebug(key);
+    }
+
+    public boolean stopDebug(UUID viewerKey) {
+        return debugViewers.remove(viewerKey) != null;
     }
 
     /**
      * Re-reads the bypass permission. Main thread only.
      */
     public void refreshPermissions() {
-        bypass = player.hasPermission("anticheat.bypass");
+        bypass = player.hasPermission(Permissions.BYPASS);
+        if (debugViewers.isEmpty()) {
+            return;
+        }
+        Server server = plugin.getServer();
+        if (server == null) {
+            return;
+        }
+        debugViewers.keySet().removeIf(key -> {
+            if (key.equals(CONSOLE)) {
+                return false;
+            }
+            Player viewer = server.getPlayer(key);
+            return viewer == null || !viewer.hasPermission(Permissions.DEBUG);
+        });
+    }
+
+    void markRemoved() {
+        removed = true;
+        debugViewers.clear();
+    }
+
+    public boolean isRemoved() {
+        return removed;
     }
 
     // ---------------------------------------------------------------- state
@@ -298,6 +371,16 @@ public final class PlayerData {
         for (Check check : checks) {
             check.decayVl(amount);
         }
+    }
+
+    public Map<String, Double> vlSnapshot() {
+        Map<String, Double> result = new HashMap<>();
+        for (Check check : checks) {
+            if (check.vl() > 0.0) {
+                result.put(check.id(), check.vl());
+            }
+        }
+        return result;
     }
 
     public boolean hasBypass() {

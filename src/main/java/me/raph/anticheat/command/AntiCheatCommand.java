@@ -14,6 +14,7 @@ import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.command.brigadier.MessageComponentSerializer;
 import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSelectorArgumentResolver;
+import me.raph.anticheat.Permissions;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.config.ConfigManager;
@@ -48,18 +49,19 @@ import java.util.concurrent.CompletableFuture;
  * /ac alerts                      toggle your alerts
  * /ac info &lt;player&gt;               VL, buffer and state of every check
  * /ac debug                       what you are debugging right now
- * /ac debug off                   stop every debug stream you have
+ * /ac debug stop-all              stop every debug stream you have
  * /ac debug &lt;player&gt;              clickable menu of that player's checks
  * /ac debug &lt;player&gt; &lt;target&gt;     toggle a check, a category, "all", or "off"
  * </pre>
  */
 public final class AntiCheatCommand {
 
-    public static final String PERMISSION = "anticheat.command";
+    public static final String PERMISSION = Permissions.COMMAND;
     public static final String LABEL = "ac";
 
     private static final String ALL = "all";
     private static final String OFF = "off";
+    private static final String STOP_ALL = "stop-all";
 
     private static final SimpleCommandExceptionType NOT_TRACKED = new SimpleCommandExceptionType(
             MessageComponentSerializer.message().serialize(Component.text("That player is not tracked by the anticheat.")));
@@ -91,8 +93,9 @@ public final class AntiCheatCommand {
                         .then(Commands.argument("player", ArgumentTypes.player())
                                 .executes(ctx -> info(ctx.getSource().getSender(), target(ctx)))))
                 .then(Commands.literal("debug")
+                        .requires(source -> source.getSender().hasPermission(Permissions.DEBUG))
                         .executes(ctx -> debugStatus(ctx.getSource().getSender()))
-                        .then(Commands.literal(OFF)
+                        .then(Commands.literal(STOP_ALL)
                                 .executes(ctx -> debugStopAll(ctx.getSource().getSender())))
                         .then(Commands.argument("player", ArgumentTypes.player())
                                 .executes(ctx -> debugMenu(ctx.getSource().getSender(), target(ctx)))
@@ -123,7 +126,7 @@ public final class AntiCheatCommand {
         helpLine(sender, "/ac debug <player>", "Pick checks to stream live values from");
         helpLine(sender, "/ac debug <player> <check|category|all|off>", "Toggle a debug stream");
         helpLine(sender, "/ac debug", "Show what you are debugging");
-        helpLine(sender, "/ac debug off", "Stop all your debug streams");
+        helpLine(sender, "/ac debug " + STOP_ALL, "Stop all your debug streams");
         helpLine(sender, "/ac reload", "Re-read config.yml");
         return Command.SINGLE_SUCCESS;
     }
@@ -162,11 +165,27 @@ public final class AntiCheatCommand {
     }
 
     private int reload(CommandSender sender) {
-        PluginConfig reloaded = config.reload();
+        PluginConfig reloaded;
+        try {
+            reloaded = config.reload();
+        } catch (ConfigManager.ConfigException e) {
+            sender.sendMessage(Component.text("Reload failed, the previous config is still active. ", NamedTextColor.RED)
+                                        .append(Component.text(e.getMessage(), NamedTextColor.GRAY)));
+            return 0;
+        }
         for (PlayerData data : dataManager.all()) {
             data.applyConfig(reloaded);
         }
-        sender.sendMessage(Component.text("AntiCheat config reloaded.", NamedTextColor.GREEN));
+        List<String> warnings = config.lastWarnings();
+        if (warnings.isEmpty()) {
+            sender.sendMessage(Component.text("AntiCheat config reloaded.", NamedTextColor.GREEN));
+        } else {
+            sender.sendMessage(Component.text("AntiCheat config reloaded with " + warnings.size()
+                    + (warnings.size() == 1 ? " problem:" : " problems:"), NamedTextColor.YELLOW));
+            for (String warning : warnings) {
+                sender.sendMessage(Component.text(" " + warning, NamedTextColor.GRAY));
+            }
+        }
         return Command.SINGLE_SUCCESS;
     }
 
@@ -186,10 +205,10 @@ public final class AntiCheatCommand {
                                .append(Component.text(String.join(", ", watched), NamedTextColor.AQUA))
                                .append(Component.space())
                                .append(button("edit", NamedTextColor.YELLOW, "Open the check menu",
-                                       "/ac debug " + data.name()))
+                                       debugCommand(data)))
                                .append(Component.space())
                                .append(button("stop", NamedTextColor.RED, "Stop debugging " + data.name(),
-                                       "/ac debug " + data.name() + " " + OFF)));
+                                       debugCommand(data, OFF))));
         }
         if (lines.isEmpty()) {
             sender.sendMessage(Component.text("You are not debugging anyone. ", NamedTextColor.GRAY)
@@ -201,12 +220,12 @@ public final class AntiCheatCommand {
         sender.sendMessage(Component.text("You are debugging:", NamedTextColor.GOLD));
         lines.forEach(sender::sendMessage);
         sender.sendMessage(Component.text(" ").append(button("stop all", NamedTextColor.RED,
-                "Stop every debug stream", "/ac debug " + OFF)));
+                "Stop every debug stream", "/" + LABEL + " debug " + STOP_ALL)));
         return Command.SINGLE_SUCCESS;
     }
 
     /**
-     * {@code /ac debug off}: stops every stream the sender has, on every player.
+     * {@code /ac debug stop-all}: stops every stream the sender has, on every player.
      */
     private int debugStopAll(CommandSender sender) {
         int stopped = 0;
@@ -235,7 +254,7 @@ public final class AntiCheatCommand {
                                         .append(Component.space())
                                         .append(button("all", NamedTextColor.DARK_AQUA,
                                                 "Toggle every " + category + " check",
-                                                "/ac debug " + data.name() + " " + category)));
+                                                debugCommand(data, category))));
             for (Check check : group.getValue()) {
                 boolean on = watched.contains(check.id());
                 Component hover = Component.text(check.id(), NamedTextColor.GOLD)
@@ -251,15 +270,15 @@ public final class AntiCheatCommand {
                                             .append(Component.text(check.id(), on ? NamedTextColor.AQUA : NamedTextColor.WHITE))
                                             .append(Component.text("  " + check.info().description(), NamedTextColor.DARK_GRAY))
                                             .hoverEvent(HoverEvent.showText(hover))
-                                            .clickEvent(ClickEvent.runCommand("/ac debug " + data.name() + " " + check.id())));
+                                            .clickEvent(ClickEvent.runCommand(debugCommand(data, check.id()))));
             }
         }
         sender.sendMessage(Component.text(" ")
                                     .append(button("all checks", NamedTextColor.GREEN, "Debug every check",
-                                            "/ac debug " + data.name() + " " + ALL))
+                                            debugCommand(data, ALL)))
                                     .append(Component.space())
                                     .append(button("stop", NamedTextColor.RED, "Stop debugging " + data.name(),
-                                            "/ac debug " + data.name() + " " + OFF)));
+                                            debugCommand(data, OFF))));
         return Command.SINGLE_SUCCESS;
     }
 
@@ -277,6 +296,10 @@ public final class AntiCheatCommand {
         List<Check> selected = resolveTargets(data, target);
         if (selected.isEmpty()) {
             throw UNKNOWN_TARGET.create(target);
+        }
+        if (PlayerData.viewerKey(sender) == null) {
+            sender.sendMessage(Component.text("Only players and the server console can debug.", NamedTextColor.RED));
+            return 0;
         }
         List<String> watched = data.debuggedBy(sender);
         boolean wasDebugging = sender instanceof Player player && dataManager.isDebugViewer(player.getUniqueId());
@@ -307,23 +330,23 @@ public final class AntiCheatCommand {
         if (watched.isEmpty()) {
             sender.sendMessage(Component.text(" Nothing left on " + data.name() + ". ", NamedTextColor.GRAY)
                                         .append(button("menu", NamedTextColor.YELLOW, "Open the check menu",
-                                                "/ac debug " + data.name())));
+                                                debugCommand(data))));
             return;
         }
         List<Component> parts = new ArrayList<>();
         for (String id : watched) {
             parts.add(Component.text(id, NamedTextColor.AQUA)
                                .hoverEvent(HoverEvent.showText(Component.text("Click to stop " + id, NamedTextColor.RED)))
-                               .clickEvent(ClickEvent.runCommand("/ac debug " + data.name() + " " + id)));
+                               .clickEvent(ClickEvent.runCommand(debugCommand(data, id))));
         }
         sender.sendMessage(Component.text(" Watching: ", NamedTextColor.GRAY)
                                     .append(Component.join(JoinConfiguration.commas(true), parts))
                                     .append(Component.space())
                                     .append(button("menu", NamedTextColor.YELLOW, "Open the check menu",
-                                            "/ac debug " + data.name()))
+                                            debugCommand(data)))
                                     .append(Component.space())
                                     .append(button("stop", NamedTextColor.RED, "Stop debugging " + data.name(),
-                                            "/ac debug " + data.name() + " " + OFF)));
+                                            debugCommand(data, OFF))));
     }
 
     /**
@@ -401,6 +424,14 @@ public final class AntiCheatCommand {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    static String debugCommand(PlayerData data, String... arguments) {
+        StringBuilder command = new StringBuilder("/").append(LABEL).append(" debug ").append(data.uuid());
+        for (String argument : arguments) {
+            command.append(' ').append(argument);
+        }
+        return command.toString();
+    }
 
     private static Map<CheckCategory, List<Check>> byCategory(List<Check> checks) {
         Map<CheckCategory, List<Check>> groups = new LinkedHashMap<>();

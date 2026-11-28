@@ -6,6 +6,7 @@ import org.bukkit.entity.Player;
 
 import java.util.EnumSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
@@ -30,6 +31,8 @@ public final class ExemptionManager {
      */
     private final AtomicLongArray expiry = new AtomicLongArray(ALL.length);
 
+    private final AtomicIntegerArray movesLeft = new AtomicIntegerArray(ALL.length);
+
     /**
      * Bit set (by ordinal) of the live states seen at the last refresh.
      */
@@ -41,6 +44,19 @@ public final class ExemptionManager {
     public void exempt(ExemptType type, long millis) {
         long until = System.currentTimeMillis() + millis;
         expiry.accumulateAndGet(type.ordinal(), until, Math::max);
+    }
+
+    public void exemptForMoves(ExemptType type, int moves, long maxMillis) {
+        exempt(type, maxMillis);
+        movesLeft.accumulateAndGet(type.ordinal(), moves, Math::max);
+    }
+
+    public void consumeMove() {
+        for (int i = 0; i < ALL.length; i++) {
+            if (movesLeft.get(i) > 0 && movesLeft.decrementAndGet(i) == 0) {
+                expiry.set(i, 0L);
+            }
+        }
     }
 
     /**

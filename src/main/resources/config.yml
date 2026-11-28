@@ -13,11 +13,12 @@ violation-decay:
   # How much VL is removed each time.
   amount: 0.25
 
-# One section per check id (name + type). A check without a section is enabled and never punishes.
+# One section per check id (name + type, not case sensitive). A check without a section is enabled and
+# never punishes. Unknown ids and values of the wrong type are reported in the console and by /ac reload.
 checks:
   SpeedA:
     enabled: true
-    # VL threshold: console command. Runs once each time the VL goes up past the threshold.
+    # VL threshold (1 or more): console command. Runs once each time the VL goes up past the threshold.
     # A list of commands is also accepted. Placeholders: %player%, %check%, %vl%
     punishments:
       10: "kick %player% Unfair advantage"

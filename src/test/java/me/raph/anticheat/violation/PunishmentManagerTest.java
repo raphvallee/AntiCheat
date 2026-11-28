@@ -1,6 +1,8 @@
 package me.raph.anticheat.violation;
 
+import me.raph.anticheat.TestFixtures;
 import me.raph.anticheat.check.CheckCategory;
+import me.raph.anticheat.config.PluginConfig;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -39,6 +41,46 @@ class PunishmentManagerTest {
     @Test
     void belowEveryThresholdReturnsNothing() {
         assertTrue(PunishmentManager.crossedThresholds(thresholds(), 3, 4).isEmpty());
+    }
+
+    private static final UUID STEVE = UUID.randomUUID();
+
+    private static Violation flag(double previousVl, double vl) {
+        return new Violation(STEVE, "Steve", "SpeedA", CheckCategory.MOVEMENT, false, previousVl, vl, "", 0L);
+    }
+
+    private static PunishmentManager manager() {
+        return new PunishmentManager(TestFixtures.plugin(), PluginConfig::defaults, uuid -> false);
+    }
+
+    @Test
+    void notExemptRunsCrossedThresholds() {
+        assertEquals(List.of(10), List.copyOf(manager().due(flag(9, 10), thresholds(), false).keySet()));
+    }
+
+    @Test
+    void thresholdCrossedWhileExemptRunsOnNextFlag() {
+        PunishmentManager manager = manager();
+        assertTrue(manager.due(flag(9, 10), thresholds(), true).isEmpty(), "exempt: nothing runs");
+        assertTrue(manager.due(flag(10, 11), thresholds(), true).isEmpty());
+        assertEquals(List.of(10), List.copyOf(manager.due(flag(11, 12), thresholds(), false).keySet()),
+                "owed threshold runs once the exemption ended");
+        assertTrue(manager.due(flag(12, 13), thresholds(), false).isEmpty(), "and only once");
+    }
+
+    @Test
+    void owedThresholdAboveCurrentVlDoesNotRun() {
+        PunishmentManager manager = manager();
+        manager.due(flag(9, 10), thresholds(), true);
+        assertTrue(manager.due(flag(3, 4), thresholds(), false).isEmpty());
+    }
+
+    @Test
+    void forgetDropsOwedThresholds() {
+        PunishmentManager manager = manager();
+        manager.due(flag(9, 10), thresholds(), true);
+        manager.forget(STEVE);
+        assertTrue(manager.due(flag(10, 11), thresholds(), false).isEmpty());
     }
 
     @Test

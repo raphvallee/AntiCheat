@@ -3,11 +3,15 @@ package me.raph.anticheat.listener;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.update.MoveUpdate;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.vehicle.VehicleMoveEvent;
 
 /**
  * Turns Bukkit move events into {@link MoveUpdate}s.
@@ -36,7 +40,27 @@ public final class MovementListener implements Listener {
             return;
         }
         data.exemptions().refresh(player);
-        MoveUpdate update = data.movement().process(event.getFrom(), event.getTo());
+        MoveUpdate update = data.movement().process(event.getFrom(), event.getTo(), Bukkit.getCurrentTick());
         data.handleMove(update);
+        data.exemptions().consumeMove();
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onVehicleMove(VehicleMoveEvent event) {
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        if (from.getWorld() != to.getWorld()) {
+            return;
+        }
+        double length = from.distance(to);
+        int tick = Bukkit.getCurrentTick();
+        for (Entity passenger : event.getVehicle().getPassengers()) {
+            if (passenger instanceof Player player) {
+                PlayerData data = dataManager.get(player);
+                if (data != null) {
+                    data.movement().processVehicleMove(length, tick);
+                }
+            }
+        }
     }
 }

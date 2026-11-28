@@ -1,9 +1,9 @@
 package me.raph.anticheat.listener;
 
-import me.raph.anticheat.data.ExemptType;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.violation.AlertManager;
+import me.raph.anticheat.violation.PunishmentManager;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -16,20 +16,19 @@ import org.bukkit.event.player.PlayerQuitEvent;
  */
 public final class ConnectionListener implements Listener {
 
-    private static final long JOIN_EXEMPT_MS = 3000L;
-
     private final PlayerDataManager dataManager;
     private final AlertManager alerts;
+    private final PunishmentManager punishments;
 
-    public ConnectionListener(PlayerDataManager dataManager, AlertManager alerts) {
+    public ConnectionListener(PlayerDataManager dataManager, AlertManager alerts, PunishmentManager punishments) {
         this.dataManager = dataManager;
         this.alerts = alerts;
+        this.punishments = punishments;
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onJoin(PlayerJoinEvent event) {
-        PlayerData data = dataManager.create(event.getPlayer());
-        data.exemptions().exempt(ExemptType.JOIN, JOIN_EXEMPT_MS);
+        dataManager.create(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -37,9 +36,10 @@ public final class ConnectionListener implements Listener {
         Player player = event.getPlayer();
         dataManager.remove(player);
         alerts.forget(player.getUniqueId());
+        punishments.forget(player.getUniqueId());
         // A quitting staff member may still be the target of someone's debug session.
         for (PlayerData data : dataManager.all()) {
-            data.stopDebug(player);
+            data.stopDebug(player.getUniqueId());
         }
     }
 }

@@ -1,7 +1,6 @@
 package me.raph.anticheat.config;
 
 import org.bukkit.configuration.ConfigurationSection;
-import org.slf4j.Logger;
 
 import java.util.*;
 
@@ -28,7 +27,9 @@ public record PluginConfig(
     public static final String DEFAULT_ALERT_FORMAT = "&c[AC] &f%player% &7failed &c%check% &7(x%vl%) &8%debug%";
 
     public PluginConfig {
-        checks = Map.copyOf(checks);
+        Map<String, CheckConfig> lowerCase = new HashMap<>();
+        checks.forEach((id, check) -> lowerCase.put(key(id), check));
+        checks = Map.copyOf(lowerCase);
     }
 
     /**
@@ -41,12 +42,17 @@ public record PluginConfig(
     /**
      * Reads the root section of {@code config.yml}. Invalid entries are logged and skipped.
      */
-    public static PluginConfig load(ConfigurationSection root, Logger logger) {
-        String format = root.getString("alerts.format", DEFAULT_ALERT_FORMAT);
-        long cooldown = Math.max(0L, root.getLong("alerts.cooldown-ms", 500L));
-        int interval = Math.max(1, root.getInt("violation-decay.interval-seconds", 1));
-        double amount = Math.max(0.0, root.getDouble("violation-decay.amount", 0.25));
-        boolean logToFile = root.getBoolean("logging.file", true);
+    public static PluginConfig load(ConfigurationSection root, List<String> warnings, Collection<String> knownChecks) {
+        String format = string(root, "alerts.format", DEFAULT_ALERT_FORMAT, warnings);
+        long cooldown = Math.max(0L, number(root, "alerts.cooldown-ms", 500L, warnings).longValue());
+        int interval = Math.max(1, number(root, "violation-decay.interval-seconds", 1, warnings).intValue());
+        double amount = Math.max(0.0, number(root, "violation-decay.amount", 0.25, warnings).doubleValue());
+        boolean logToFile = bool(root, "logging.file", true, warnings);
+
+        Set<String> known = new HashSet<>();
+        for (String id : knownChecks) {
+            known.add(key(id));
+        }
 
         Map<String, CheckConfig> checks = new HashMap<>();
         ConfigurationSection checksSection = root.getConfigurationSection("checks");
@@ -54,50 +60,122 @@ public record PluginConfig(
             for (String checkId : checksSection.getKeys(false)) {
                 ConfigurationSection section = checksSection.getConfigurationSection(checkId);
                 if (section == null) {
-                    logger.warn("Ignoring checks.{}: expected a section", checkId);
+                    warnings.add("Ignoring checks." + checkId + ": expected a section");
                     continue;
                 }
-                checks.put(checkId, loadCheck(checkId, section, logger));
+                if (!known.isEmpty() && !known.contains(key(checkId))) {
+                    warnings.add("Ignoring checks." + checkId + ": no such check. Known checks: "
+                            + String.join(", ", knownChecks));
+                    continue;
+                }
+                if (checks.containsKey(key(checkId))) {
+                    warnings.add("Ignoring checks." + checkId + ": this check is already configured above"
+                            + " (check ids are not case sensitive)");
+                    continue;
+                }
+                checks.put(key(checkId), loadCheck(checkId, section, warnings));
             }
         }
         return new PluginConfig(format, cooldown, interval, amount, logToFile, checks);
     }
 
-    private static CheckConfig loadCheck(String checkId, ConfigurationSection section, Logger logger) {
-        boolean enabled = section.getBoolean("enabled", true);
+    private static CheckConfig loadCheck(String checkId, ConfigurationSection section, List<String> warnings) {
+        boolean enabled = bool(section, "enabled", true, warnings);
         TreeMap<Integer, List<String>> punishments = new TreeMap<>();
         ConfigurationSection punishSection = section.getConfigurationSection("punishments");
+        if (punishSection == null && section.isSet("punishments")) {
+            warnings.add("Ignoring checks." + checkId + ".punishments: expected a section of 'VL: command'");
+        }
         if (punishSection != null) {
             for (String key : punishSection.getKeys(false)) {
+                String where = "checks." + checkId + ".punishments." + key;
                 int threshold;
                 try {
                     threshold = Integer.parseInt(key.trim());
                 } catch (NumberFormatException e) {
-                    logger.warn("Ignoring checks.{}.punishments.{}: the key must be a whole VL number", checkId, key);
+                    warnings.add("Ignoring " + where + ": the key must be a whole VL number");
+                    continue;
+                }
+                if (threshold < 1) {
+                    warnings.add("Ignoring " + where + ": the threshold must be 1 or more");
                     continue;
                 }
                 // Accept a single command or a list of commands.
                 List<String> commands = new ArrayList<>();
                 if (punishSection.isList(key)) {
-                    commands.addAll(punishSection.getStringList(key));
-                } else {
-                    String command = punishSection.getString(key);
-                    if (command != null && !command.isBlank()) {
+                    for (String command : punishSection.getStringList(key)) {
+                        if (!command.isBlank()) {
+                            commands.add(command);
+                        }
+                    }
+                } else if (punishSection.isString(key)) {
+                    String command = punishSection.getString(key, "");
+                    if (!command.isBlank()) {
                         commands.add(command);
                     }
+                } else {
+                    warnings.add("Ignoring " + where + ": expected a command or a list of commands");
+                    continue;
                 }
-                if (!commands.isEmpty()) {
-                    punishments.put(threshold, commands);
+                if (commands.isEmpty()) {
+                    warnings.add("Ignoring " + where + ": no command");
+                    continue;
                 }
+                punishments.put(threshold, commands);
             }
         }
         return new CheckConfig(enabled, punishments);
+    }
+
+    private static String path(ConfigurationSection section, String path) {
+        String parent = section.getCurrentPath();
+        return parent == null || parent.isEmpty() ? path : parent + "." + path;
+    }
+
+    private static boolean bool(ConfigurationSection section, String path, boolean def, List<String> warnings) {
+        Object value = section.get(path);
+        if (value == null) {
+            return def;
+        }
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        warnings.add(path(section, path) + ": expected true or false without quotes, got '" + value + "'. Using " + def);
+        return def;
+    }
+
+    private static Number number(ConfigurationSection section, String path, Number def, List<String> warnings) {
+        Object value = section.get(path);
+        if (value == null) {
+            return def;
+        }
+        if (value instanceof Number n) {
+            return n;
+        }
+        warnings.add(path(section, path) + ": expected a number without quotes, got '" + value + "'. Using " + def);
+        return def;
+    }
+
+    private static String string(ConfigurationSection section, String path, String def, List<String> warnings) {
+        Object value = section.get(path);
+        if (value == null) {
+            return def;
+        }
+        if (value instanceof String s) {
+            return s;
+        }
+        warnings.add(path(section, path) + ": expected text, got '" + value + "'. Using the default");
+        return def;
+    }
+
+    private static String key(String checkId) {
+        return checkId.toLowerCase(Locale.ROOT);
     }
 
     /**
      * Settings of {@code checkId}, or {@link CheckConfig#DEFAULT} when it has no section.
      */
     public CheckConfig check(String checkId) {
-        return checks.getOrDefault(checkId, CheckConfig.DEFAULT);
+        return checks.getOrDefault(key(checkId), CheckConfig.DEFAULT);
     }
 }

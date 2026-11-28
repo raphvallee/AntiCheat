@@ -7,7 +7,10 @@ import me.raph.anticheat.data.PlayerData;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -15,10 +18,21 @@ import java.util.function.Function;
  */
 public final class CheckRegistry {
 
-    private final List<Function<PlayerData, Check>> factories;
+    private final List<Entry> entries;
+    private final List<String> ids;
 
-    CheckRegistry(List<Function<PlayerData, Check>> factories) {
-        this.factories = List.copyOf(factories);
+    CheckRegistry(List<Entry> entries) {
+        this.entries = List.copyOf(entries);
+        List<String> ids = new ArrayList<>(entries.size());
+        Set<String> seen = new HashSet<>();
+        for (Entry entry : this.entries) {
+            String id = Check.idOf(entry.type());
+            if (!seen.add(id.toLowerCase(Locale.ROOT))) {
+                throw new IllegalStateException("Two checks share the id " + id);
+            }
+            ids.add(id);
+        }
+        this.ids = List.copyOf(ids);
     }
 
     /**
@@ -26,24 +40,35 @@ public final class CheckRegistry {
      */
     public static CheckRegistry defaults() {
         return new CheckRegistry(List.of(
-                SpeedA::new,
-                FlyA::new,
-                ReachA::new
+                entry(SpeedA.class, SpeedA::new),
+                entry(FlyA.class, FlyA::new),
+                entry(ReachA.class, ReachA::new)
         ));
+    }
+
+    public static <T extends Check> Entry entry(Class<T> type, Function<PlayerData, T> factory) {
+        return new Entry(type, factory);
     }
 
     /**
      * Builds a fresh instance of every check for {@code data}.
      */
     public List<Check> create(PlayerData data) {
-        List<Check> checks = new ArrayList<>(factories.size());
-        for (Function<PlayerData, Check> factory : factories) {
-            checks.add(factory.apply(data));
+        List<Check> checks = new ArrayList<>(entries.size());
+        for (Entry entry : entries) {
+            checks.add(entry.factory().apply(data));
         }
         return Collections.unmodifiableList(checks);
     }
 
-    public List<Function<PlayerData, Check>> factories() {
-        return factories;
+    public List<String> ids() {
+        return ids;
+    }
+
+    public List<Entry> entries() {
+        return entries;
+    }
+
+    public record Entry(Class<? extends Check> type, Function<PlayerData, ? extends Check> factory) {
     }
 }
