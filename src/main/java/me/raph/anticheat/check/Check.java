@@ -50,13 +50,22 @@ public abstract class Check {
      */
     protected Check(PlayerData data) {
         this.data = Objects.requireNonNull(data, "data");
-        CheckInfo annotation = getClass().getAnnotation(CheckInfo.class);
-        if (annotation == null) {
-            throw new IllegalStateException(getClass().getName() + " is missing the @CheckInfo annotation");
-        }
-        this.info = annotation;
-        this.id = annotation.name() + annotation.type();
+        this.info = infoOf(getClass());
+        this.id = info.name() + info.type();
         this.enabled = data.config().check(id).enabled();
+    }
+
+    public static String idOf(Class<? extends Check> type) {
+        CheckInfo info = infoOf(type);
+        return info.name() + info.type();
+    }
+
+    private static CheckInfo infoOf(Class<?> type) {
+        CheckInfo annotation = type.getAnnotation(CheckInfo.class);
+        if (annotation == null) {
+            throw new IllegalStateException(type.getName() + " is missing the @CheckInfo annotation");
+        }
+        return annotation;
     }
 
     /**
@@ -144,6 +153,10 @@ public abstract class Check {
      */
     public final void decayVl(double amount) {
         vl = Math.max(0.0, vl - amount);
+    }
+
+    public final void restoreVl(double restored) {
+        vl = Math.max(0.0, restored);
     }
 
     /**

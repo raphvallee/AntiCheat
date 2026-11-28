@@ -1,14 +1,15 @@
 package me.raph.anticheat.violation;
 
-import me.raph.anticheat.config.CheckConfig;
 import me.raph.anticheat.config.PluginConfig;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -23,6 +24,7 @@ public final class PunishmentManager {
     private final Plugin plugin;
     private final Supplier<PluginConfig> config;
     private final Predicate<UUID> exempt;
+    private final Map<UUID, Map<String, Double>> owed = new ConcurrentHashMap<>();
 
     /**
      * @param exempt players that must never be punished right now, tested on every crossed threshold
@@ -46,6 +48,30 @@ public final class PunishmentManager {
         return thresholds.subMap(from, false, to, true);
     }
 
+    <T> NavigableMap<Integer, T> due(Violation violation, NavigableMap<Integer, T> thresholds, boolean exempt) {
+        UUID player = violation.playerId();
+        String check = violation.checkId();
+        if (exempt) {
+            if (!crossedThresholds(thresholds, violation.previousVl(), violation.vl()).isEmpty()) {
+                owed.computeIfAbsent(player, id -> new ConcurrentHashMap<>())
+                    .merge(check, violation.previousVl(), Math::min);
+            }
+            return Collections.emptyNavigableMap();
+        }
+        double from = violation.previousVl();
+        Map<String, Double> playerOwed = owed.get(player);
+        if (playerOwed != null) {
+            Double owedFrom = playerOwed.remove(check);
+            if (owedFrom != null) {
+                from = Math.min(from, owedFrom);
+            }
+            if (playerOwed.isEmpty()) {
+                owed.remove(player, playerOwed);
+            }
+        }
+        return crossedThresholds(thresholds, from, violation.vl());
+    }
+
     /**
      * Runs the commands of every threshold crossed by {@code violation}. Main thread only.
      */
@@ -53,19 +79,21 @@ public final class PunishmentManager {
         if (violation.experimental()) {
             return; // Experimental checks only alert.
         }
-        CheckConfig check = config.get().check(violation.checkId());
-        NavigableMap<Integer, List<String>> crossed =
-                crossedThresholds(check.punishments(), violation.previousVl(), violation.vl());
-        if (crossed.isEmpty()) {
+        NavigableMap<Integer, List<String>> thresholds = config.get().check(violation.checkId()).punishments();
+        if (thresholds.isEmpty()) {
             return;
         }
-        if (exempt.test(violation.playerId())) {
-            plugin.getSLF4JLogger().info("Not punishing {} for {} at vl {}: they are using /ac debug",
+        boolean isExempt = exempt.test(violation.playerId());
+        NavigableMap<Integer, List<String>> due = due(violation, thresholds, isExempt);
+        if (isExempt && !crossedThresholds(thresholds, violation.previousVl(), violation.vl()).isEmpty()) {
+            plugin.getSLF4JLogger().info("Not punishing {} for {} at vl {} yet: they are using /ac debug",
                     violation.playerName(), violation.checkId(), AlertManager.formatVl(violation.vl()));
+        }
+        if (due.isEmpty()) {
             return;
         }
         CommandSender console = plugin.getServer().getConsoleSender();
-        for (List<String> commands : crossed.values()) {
+        for (List<String> commands : due.values()) {
             for (String command : commands) {
                 String resolved = command
                         .replace("%player%", violation.playerName())
@@ -78,5 +106,9 @@ public final class PunishmentManager {
                 }
             }
         }
+    }
+
+    public void forget(UUID player) {
+        owed.remove(player);
     }
 }

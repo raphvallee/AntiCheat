@@ -26,15 +26,16 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        ConfigManager config = new ConfigManager(this);
+        CheckRegistry registry = CheckRegistry.defaults();
+        ConfigManager config = new ConfigManager(this, registry.ids());
         AlertManager alerts = new AlertManager(this, config::get);
         PunishmentManager punishments = new PunishmentManager(this, config::get,
                 uuid -> dataManager != null && dataManager.isDebugViewer(uuid));
         violationHandler = new ViolationHandler(this, config::get, alerts, punishments);
-        dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, CheckRegistry.defaults());
+        dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, registry);
 
         PluginManager plugins = getServer().getPluginManager();
-        plugins.registerEvents(new ConnectionListener(dataManager, alerts), this);
+        plugins.registerEvents(new ConnectionListener(dataManager, alerts, punishments), this);
         plugins.registerEvents(new MovementListener(dataManager), this);
         plugins.registerEvents(new CombatListener(dataManager), this);
         plugins.registerEvents(new ExemptionListener(dataManager), this);

@@ -6,6 +6,8 @@ import me.raph.anticheat.util.LocationUtil;
 import me.raph.anticheat.util.MathUtil;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -22,6 +24,10 @@ public final class MovementTracker {
      * Value of a {@code ticksSince*} counter that never happened (or long ago).
      */
     public static final int NEVER = 10_000;
+
+    public static final double DEFAULT_MOVEMENT_SPEED = 0.1;
+
+    private static final int RECENT_MOVE_TICKS = 2;
 
     private final Player player;
 
@@ -42,6 +48,10 @@ public final class MovementTracker {
 
     private int airTicks;
     private int groundTicks;
+
+    private int lastMoveTick = Integer.MIN_VALUE / 2;
+    private double vehicleMoveLength;
+    private int lastVehicleMoveTick = Integer.MIN_VALUE / 2;
 
     private int ticksSinceLevitation = NEVER;
     private int ticksSinceSlowFalling = NEVER;
@@ -69,7 +79,8 @@ public final class MovementTracker {
      * @param to   position after the move
      */
     @SuppressWarnings("deprecation") // Player#isOnGround is client controlled; kept on purpose as clientOnGround only.
-    public MoveUpdate process(Location from, Location to) {
+    public MoveUpdate process(Location from, Location to, int serverTick) {
+        lastMoveTick = serverTick;
         World world = to.getWorld();
         double width = player.getWidth();
         double height = player.getHeight();
@@ -123,12 +134,35 @@ public final class MovementTracker {
                 ticksSinceClimbable,
                 ticksSinceWeb,
                 ticksSinceBounce,
-                ticksSinceCeiling);
+                ticksSinceCeiling,
+                movementSpeed());
 
         return new MoveUpdate(lastPosition, position,
                 deltaX, deltaY, deltaZ, deltaXZ, lastDeltaXZ, lastDeltaY,
                 onGround, lastOnGround, clientOnGround,
                 airTicks, groundTicks, environment);
+    }
+
+    public void processVehicleMove(double length, int serverTick) {
+        vehicleMoveLength = length;
+        lastVehicleMoveTick = serverTick;
+    }
+
+    public double recentMoveLength(int serverTick) {
+        return serverTick - lastMoveTick <= RECENT_MOVE_TICKS ? MathUtil.length(deltaX, deltaY, deltaZ) : 0.0;
+    }
+
+    public double recentVehicleMoveLength(int serverTick) {
+        return serverTick - lastVehicleMoveTick <= RECENT_MOVE_TICKS ? vehicleMoveLength : 0.0;
+    }
+
+    public int ticksSinceMove(int serverTick) {
+        return Math.max(0, serverTick - lastMoveTick);
+    }
+
+    private double movementSpeed() {
+        AttributeInstance attribute = player.getAttribute(Attribute.MOVEMENT_SPEED);
+        return attribute == null ? DEFAULT_MOVEMENT_SPEED : attribute.getValue();
     }
 
     private int level(PotionEffectType type) {

@@ -69,7 +69,8 @@ public record MoveUpdate(
             int ticksSinceClimbable,
             int ticksSinceWeb,
             int ticksSinceBounce,
-            int ticksSinceCeiling
+            int ticksSinceCeiling,
+            double movementSpeed
     ) {
     }
 }

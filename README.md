@@ -37,28 +37,38 @@ Useful in game:
 | `/ac debug <player> <category\|all>`       | Start every check in that category (or all), again to stop them      |
 | `/ac debug <player> off`                   | Stop debugging that player                                           |
 | `/ac debug`                                | List who you are debugging, with stop buttons                        |
-| `/ac debug off`                            | Stop all your debug streams                                          |
+| `/ac debug stop-all`                       | Stop all your debug streams                                          |
 | `/ac reload`                               | Re-read `config.yml` and update enabled flags without rejoining      |
 
 `/ac` is a Brigadier command: tab shows every check with its description, `<player>` accepts selectors
 such as `@s`, and a wrong check name gets a clear error. You can watch several checks at once,
 and several staff members can debug the same player independently. While you have at least one debug stream
-open you are never punished (you still flag, alert and get logged), so you can test cheats on yourself with `@s`.
+open you are not punished (you still flag, alert and get logged), so you can test cheats on yourself with `@s`.
+A threshold you cross meanwhile runs on your next flag after you stop, if your VL is still above it.
+Debugging needs `anticheat.debug`, and losing it closes your sessions within a second. Only players and the
+console can debug.
+
+`/ac reload` keeps the previous config when `config.yml` has a YAML error, and lists problems such as unknown
+check ids or values of the wrong type.
 
 To see a check fire without a cheat client, cheat with vanilla tools the checks do not account for, for example
 `/attribute @s minecraft:movement_speed base set 0.3` for `SpeedA` (the check uses vanilla base speed plus the
 Speed effect, not the attribute). `FlyA` and `ReachA` need a modified client, or `/ac debug` to watch the
 values they compute while you play normally.
 
-Violations are appended to `run/plugins/AntiCheat/violations.log`.
+Violations are appended to `run/plugins/AntiCheat/violations.log`, rotated to `violations.log.1` to `.3` every 10 MB.
+
+A player's VL is kept when they leave and restored when they rejoin (minus the decay they would have had
+online), so relogging does not reset it. It is not kept across a server restart.
 
 ## Permissions
 
-| Permission          | Default | Meaning        |
-|---------------------|---------|----------------|
-| `anticheat.command` | op      | Use `/ac`      |
-| `anticheat.alerts`  | op      | Receive alerts |
-| `anticheat.bypass`  | false   | Never flagged  |
+| Permission          | Default | Meaning                                                    |
+|---------------------|---------|------------------------------------------------------------|
+| `anticheat.command` | op      | Use `/ac`                                                  |
+| `anticheat.debug`   | op      | Use `/ac debug` (not punished while a session is open)     |
+| `anticheat.alerts`  | op      | Receive alerts                                             |
+| `anticheat.bypass`  | false   | Never flagged                                              |
 
 ## Configuration
 
@@ -72,7 +82,8 @@ checks:
       10: "kick %player% Unfair advantage"   # runs once each time the VL goes past 10
 ```
 
-A check without a section is enabled and never punishes.
+A check without a section is enabled and never punishes. Check ids are not case sensitive, and thresholds must be
+1 or more.
 
 ## How to add a new check
 

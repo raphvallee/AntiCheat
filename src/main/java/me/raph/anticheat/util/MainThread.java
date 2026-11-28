@@ -23,4 +23,11 @@ public final class MainThread {
             plugin.getServer().getScheduler().runTask(plugin, task);
         }
     }
+
+    public static void runNextTick(Plugin plugin, Runnable task) {
+        if (!plugin.isEnabled()) {
+            return;
+        }
+        plugin.getServer().getScheduler().runTask(plugin, task);
+    }
 }

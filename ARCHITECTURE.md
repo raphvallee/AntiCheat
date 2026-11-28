@@ -25,29 +25,46 @@
 ```
 PlayerMoveEvent ──► MovementListener
                       │ exemptions().refresh(player)        (live states: game mode, flight, elytra, ...)
-                      │ movement().process(from, to)        (tracker updated once, world scanned once)
+                      │ movement().process(from, to, tick)  (tracker updated once, world scanned once)
                       ▼
                     MoveUpdate (immutable record)
                       │
                       ▼
                     PlayerData.handleMove(update) ──► each active MovementHandler check (own try/catch)
+                      │
+                      ▼
+                    exemptions().consumeMove()          (ends move limited exemptions, such as teleports)
 
-EntityDamageByEntityEvent ──► CombatListener
+VehicleMoveEvent ──► MovementListener ──► movement().processVehicleMove(...)   (riders get no move event)
+
+PrePlayerAttackEntityEvent ──► CombatListener          (real attacks only, not plugin damage)
                       │ combat().process(target, now, tick)
                       ▼
                     AttackUpdate ──► PlayerData.handleAttack(update) ──► each CombatHandler check
 
 Scheduler, every tick ──► PlayerDataManager.tick() ──► refresh exemptions, PlayerData.handleTick()
-Scheduler, every 20 ticks ──► PlayerDataManager.secondTick() ──► permission cache, VL decay
+Scheduler, every 20 ticks ──► PlayerDataManager.secondTick() ──► permission cache, debug session permission,
+                                                                  VL decay, saved VL pruning
 
 Check.flag(debug)
   │ ignored if disabled, exempt for the check's category, or bypass
   ▼
 Violation (record) ──► ViolationHandler.handle
                          ├─ main thread: AlertManager (rate limited, staff with alerts on)
-                         ├─ main thread: PunishmentManager (commands of crossed thresholds)
-                         └─ log thread:  violations.log
+                         ├─ main thread, next tick: PunishmentManager (commands of crossed thresholds)
+                         └─ log thread:  ViolationLog (bounded queue, rotated violations.log)
 ```
+
+Punishments always run on a later tick: a kick fires `PlayerQuitEvent` at once, and must not drop the player's
+data while their checks are still running. Once a player quits, their `PlayerData` is marked removed: dispatch
+stops and later flags are discarded.
+
+## Player lifecycle
+
+`PlayerDataManager.create` (join, or plugin enable for players already online) builds the data, applies the join
+exemption and restores the VL saved when the player last left, minus the decay they would have had online.
+`remove` (quit) marks the data removed and saves the VL. Saved VL is forgotten once fully decayed, or after
+30 minutes.
 
 ## Packages
 
@@ -70,6 +87,12 @@ Violation (record) ──► ViolationHandler.handle
 `ExemptionManager` combines timed exemptions (join, teleport, velocity, world change, game mode change) with
 live ones (creative/spectator, flying, gliding, vehicle, swimming, riptide). Live states are snapshotted on the
 main thread before every move and every tick, and each keeps a short grace period after it ends.
+
+- Teleports and respawns exempt only the next few moves (at most 1 second), so chained ender pearls do not keep a
+  player exempt.
+- Velocity (`PlayerVelocityEvent`, and Paper's `EntityKnockbackEvent` for explosion and wind charge knockback,
+  which sends no velocity event) exempts for an estimate of how long that velocity lasts: airtime plus ground
+  friction plus latency, between 250 ms and 3 s.
 
 Each `CheckCategory` maps to a set of exemptions: movement and player checks honour all of them, combat checks
 only join, teleport, world change and game mode (otherwise every hit taken would exempt the attacker).
