@@ -4,11 +4,7 @@ import me.raph.anticheat.config.PluginConfig;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.NavigableMap;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -16,23 +12,30 @@ import java.util.function.Supplier;
 /**
  * Runs the configured console commands when a check's VL crosses a threshold.
  *
- * <p>Players for which {@code exempt} returns {@code true} (staff running {@code /ac debug}) are never
- * punished; their violations still alert and get logged.
+ * <p>Players for which {@code exempt} returns {@code true} (staff running {@code /ac debug}) are not
+ * punished while it lasts; thresholds they cross meanwhile are owed and run on their next flag after it.
+ *
+ * <p>Players for which {@code bypassing} returns {@code true} ({@code /ac bypass}) are never punished for
+ * what they do while it is on, not even later. Both still alert and get logged.
  */
 public final class PunishmentManager {
 
     private final Plugin plugin;
     private final Supplier<PluginConfig> config;
     private final Predicate<UUID> exempt;
+    private final Predicate<UUID> bypassing;
     private final Map<UUID, Map<String, Double>> owed = new ConcurrentHashMap<>();
 
     /**
-     * @param exempt players that must never be punished right now, tested on every crossed threshold
+     * @param exempt    players that must not be punished right now, but owe what they cross meanwhile
+     * @param bypassing players whose violations are never punished, now or later
      */
-    public PunishmentManager(Plugin plugin, Supplier<PluginConfig> config, Predicate<UUID> exempt) {
+    public PunishmentManager(Plugin plugin, Supplier<PluginConfig> config,
+                             Predicate<UUID> exempt, Predicate<UUID> bypassing) {
         this.plugin = plugin;
         this.config = config;
         this.exempt = exempt;
+        this.bypassing = bypassing;
     }
 
     /**
@@ -81,6 +84,13 @@ public final class PunishmentManager {
         }
         NavigableMap<Integer, List<String>> thresholds = config.get().check(violation.checkId()).punishments();
         if (thresholds.isEmpty()) {
+            return;
+        }
+        if (bypassing.test(violation.playerId())) {
+            if (!crossedThresholds(thresholds, violation.previousVl(), violation.vl()).isEmpty()) {
+                plugin.getSLF4JLogger().info("Not punishing {} for {} at vl {}: they are using /ac bypass",
+                        violation.playerName(), violation.checkId(), AlertManager.formatVl(violation.vl()));
+            }
             return;
         }
         boolean isExempt = exempt.test(violation.playerId());

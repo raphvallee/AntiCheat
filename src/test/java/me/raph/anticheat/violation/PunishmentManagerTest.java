@@ -2,24 +2,33 @@ package me.raph.anticheat.violation;
 
 import me.raph.anticheat.TestFixtures;
 import me.raph.anticheat.check.CheckCategory;
+import me.raph.anticheat.config.CheckConfig;
 import me.raph.anticheat.config.PluginConfig;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.NavigableMap;
-import java.util.TreeMap;
-import java.util.UUID;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PunishmentManagerTest {
 
+    private static final UUID STEVE = UUID.randomUUID();
+
     private static NavigableMap<Integer, String> thresholds() {
         NavigableMap<Integer, String> map = new TreeMap<>();
         map.put(10, "kick");
         map.put(20, "ban");
         return map;
+    }
+
+    private static Violation flag(double previousVl, double vl) {
+        return new Violation(STEVE, "Steve", "SpeedA", CheckCategory.MOVEMENT, false, previousVl, vl, "", 0L);
+    }
+
+    private static PunishmentManager manager() {
+        return new PunishmentManager(TestFixtures.plugin(), PluginConfig::defaults, uuid -> false, uuid -> false);
     }
 
     @Test
@@ -43,14 +52,19 @@ class PunishmentManagerTest {
         assertTrue(PunishmentManager.crossedThresholds(thresholds(), 3, 4).isEmpty());
     }
 
-    private static final UUID STEVE = UUID.randomUUID();
-
-    private static Violation flag(double previousVl, double vl) {
-        return new Violation(STEVE, "Steve", "SpeedA", CheckCategory.MOVEMENT, false, previousVl, vl, "", 0L);
-    }
-
-    private static PunishmentManager manager() {
-        return new PunishmentManager(TestFixtures.plugin(), PluginConfig::defaults, uuid -> false);
+    @Test
+    void thresholdCrossedWhileBypassingIsNeverOwed() {
+        NavigableMap<Integer, List<String>> punishments = new TreeMap<>();
+        punishments.put(10, List.of("kick %player%"));
+        PluginConfig config = new PluginConfig(PluginConfig.DEFAULT_ALERT_FORMAT, 0, 1, 0.25, false,
+                Map.of("SpeedA", new CheckConfig(true, punishments)));
+        AtomicBoolean bypassing = new AtomicBoolean(true);
+        PunishmentManager manager = new PunishmentManager(TestFixtures.plugin(), () -> config,
+                uuid -> false, uuid -> bypassing.get());
+        // Would dispatch through the (null) server and throw if bypass did not stop it.
+        manager.handle(flag(9, 10));
+        bypassing.set(false);
+        assertTrue(manager.due(flag(10, 11), thresholds(), false).isEmpty(), "bypass leaves nothing owed");
     }
 
     @Test

@@ -2,10 +2,9 @@ package me.raph.anticheat.listener;
 
 import org.junit.jupiter.api.Test;
 
-import static me.raph.anticheat.listener.ExemptionListener.VELOCITY_MAX_MS;
-import static me.raph.anticheat.listener.ExemptionListener.VELOCITY_MIN_MS;
-import static me.raph.anticheat.listener.ExemptionListener.velocityExemptMillis;
-import static org.junit.jupiter.api.Assertions.*;
+import static me.raph.anticheat.listener.ExemptionListener.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExemptionListenerTest {
 

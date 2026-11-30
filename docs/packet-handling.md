@@ -21,14 +21,14 @@ Status: implemented with PacketEvents 2.14.0. See "Packet pipeline" in `ARCHITEC
 The current pipeline uses `PlayerMoveEvent` and `PrePlayerAttackEntityEvent`. That is enough for simple checks,
 but Bukkit events have hard limits for an anticheat:
 
-| Limit of Bukkit events | Effect on checks |
-| --- | --- |
-| `PlayerMoveEvent` is filtered: very small moves and small rotations do not fire it | Timer, rotation (aim) and "flying packet without position" checks are impossible |
-| The client `onGround` flag is not exposed | Ground spoof / NoFall checks need guesswork |
-| Fired after the server already applied the move | You can only react, not reject the packet |
-| No access to ping / pong (transaction) packets | No reliable latency compensation; Reach and Velocity checks must use loose leniency |
-| No raw view of malformed or out of order packets | "BadPackets" style checks cannot exist |
-| Runs on the main thread | Every check costs tick time |
+| Limit of Bukkit events                                                             | Effect on checks                                                                    |
+|------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| `PlayerMoveEvent` is filtered: very small moves and small rotations do not fire it | Timer, rotation (aim) and "flying packet without position" checks are impossible    |
+| The client `onGround` flag is not exposed                                          | Ground spoof / NoFall checks need guesswork                                         |
+| Fired after the server already applied the move                                    | You can only react, not reject the packet                                           |
+| No access to ping / pong (transaction) packets                                     | No reliable latency compensation; Reach and Velocity checks must use loose leniency |
+| No raw view of malformed or out of order packets                                   | "BadPackets" style checks cannot exist                                              |
+| Runs on the main thread                                                            | Every check costs tick time                                                         |
 
 Packet level handling fixes all of these. The cost is that you now run on Netty threads and must model what the
 client sees yourself (see "Rules if we go packet level").
@@ -37,15 +37,17 @@ client sees yourself (see "Rules if we go packet level").
 
 ### 1. Bukkit / Paper events only (current state)
 
-Paper has no general packet API. The `io.papermc.paper.event.packet` package only has a few specific events
-(chunk load / unload, unchecked sign change), not a packet listener.
+Paper has no general packet API. The `io.papermc.paper.event.packet` package only has a few specific events (chunk
+load / unload, unchecked sign change), not a packet listener.
 
 Pros
+
 - Zero dependencies, stable across versions, fully supported API.
 - Simple threading: everything on the main thread.
 - Events already reflect server state (world, teleports, vehicles), so false positives are easier to avoid.
 
 Cons
+
 - All limits in the table above.
 - Cannot build prediction or latency compensated checks, which are the standard for serious anticheats today.
 
@@ -58,6 +60,7 @@ Status: 2.12.0 added 26.1 (April 2026), 2.13.0 added 26.2 (June 2026), 2.14.0 ad
 Supports 1.7.10 to 26.3 clients, and runs on Spigot/Paper, Velocity, BungeeCord, Fabric.
 
 Pros
+
 - Typed wrappers (`WrapperPlayClientPlayerFlying`, `WrapperPlayClientInteractEntity`, ...) instead of index based
   field access. Readable, refactor safe.
 - Netty level injection: listeners run on the Netty thread, before the server processes the packet. Packets can be
@@ -68,6 +71,7 @@ Pros
 - Proven: Grim and most modern anticheats are built on it.
 
 Cons
+
 - External dependency: either servers install the PacketEvents plugin, or you shade and relocate it (bigger jar,
   and two relocated copies on one server both inject into the pipeline).
 - Update lag: after a new Minecraft version, you wait for a PacketEvents release (days to a few weeks).
@@ -84,10 +88,12 @@ Status: latest stable 5.4.0 covers up to 1.21.8. 26.1 / 26.2 support only in dev
 reported `FieldAccessException` and constructor selection bugs on Paper 26.1.2.
 
 Pros
+
 - Long history, very widely installed, many tutorials.
 - Works with NMS packet objects directly, so anything the server can send is reachable.
 
 Cons
+
 - No stable 26.x release at the time of writing.
 - `StructureModifier` is index based (`getIntegers().read(0)`): fragile, unreadable, breaks silently when fields
   move.
@@ -100,16 +106,18 @@ Do not adopt if: starting a new anticheat on 26.x. Avoid.
 ### 4. Direct NMS with Netty injection (no library)
 
 Since 26.1 Mojang ships an unobfuscated server jar, Paper removed its plugin remapper, and reobfuscation is gone.
-You can compile against the server with `paperweight-userdev` and use real Mojang names
-(`ServerboundMovePlayerPacket`, `ServerboundInteractPacket`, `Connection`). You add a `ChannelDuplexHandler` to
+You can compile against the server with `paperweight-userdev` and use real Mojang names (`ServerboundMovePlayerPacket`,
+`ServerboundInteractPacket`, `Connection`). You add a `ChannelDuplexHandler` to
 each player's Netty pipeline, before the `packet_handler` handler.
 
 Pros
+
 - No third party dependency. You control every byte, every handler position, every allocation.
 - Real Minecraft packet classes, so new packets are available on day one of a Paper build.
 - Simpler than before 26.1: no Spigot mappings, no reobf step, one set of names.
 
 Cons
+
 - Not API: internals change every Minecraft version (often every minor). You maintain one adapter per version,
   or support only the latest.
 - You must handle pipeline injection timing yourself: login and configuration phases, the compression handler
@@ -131,9 +139,11 @@ Do not adopt if: you want to ship checks soon, or support several versions.
 Same idea as option 4, but resolved by reflection at runtime instead of compiling against the server.
 
 Pros
+
 - No build time server dependency, one jar may survive small version changes.
 
 Cons
+
 - All the fragility of NMS, with no compile time safety, plus reflection cost.
 - With unobfuscated 26.x there is little reason left for this: option 4 is strictly better.
 
@@ -154,27 +164,27 @@ combat check needs. Only useful for connection level checks (client brand, bot f
 
 ## Comparison
 
-| | Bukkit events | PacketEvents | ProtocolLib | NMS + Netty | Reflection injection |
-| --- | --- | --- | --- | --- | --- |
-| 26.3 support today | Yes | Yes (2.14.0) | Dev builds only | Yes | Yes, fragile |
-| Runtime dependency | None | Plugin or shaded | Plugin | None | None |
-| Breaks on MC update | Rarely | Wait for release | Often, slow fixes | Every version | Every version |
-| Type safety | High | High | Low (indexes) | High | None |
-| Performance | Main thread cost | Very good | Fair | Best possible | Fair |
-| Cancel / modify packets | No | Yes | Yes | Yes | Yes |
-| Ping / pong transactions | No | Yes | Yes | Yes | Yes |
-| Effort to first check | Lowest | Low | Medium | High | High |
-| Used by serious anticheats | Old ones | Most (Grim, ...) | Few new ones | Some private ones | Rare |
+|                            | Bukkit events    | PacketEvents     | ProtocolLib       | NMS + Netty       | Reflection injection |
+|----------------------------|------------------|------------------|-------------------|-------------------|----------------------|
+| 26.3 support today         | Yes              | Yes (2.14.0)     | Dev builds only   | Yes               | Yes, fragile         |
+| Runtime dependency         | None             | Plugin or shaded | Plugin            | None              | None                 |
+| Breaks on MC update        | Rarely           | Wait for release | Often, slow fixes | Every version     | Every version        |
+| Type safety                | High             | High             | Low (indexes)     | High              | None                 |
+| Performance                | Main thread cost | Very good        | Fair              | Best possible     | Fair                 |
+| Cancel / modify packets    | No               | Yes              | Yes               | Yes               | Yes                  |
+| Ping / pong transactions   | No               | Yes              | Yes               | Yes               | Yes                  |
+| Effort to first check      | Lowest           | Low              | Medium            | High              | High                 |
+| Used by serious anticheats | Old ones         | Most (Grim, ...) | Few new ones      | Some private ones | Rare                 |
 
 ## Recommendation by use case
 
-| Use case | Best fit |
-| --- | --- |
-| Basic heuristics, minimal plugin, no extra jars | Bukkit events only |
-| Serious anticheat, one or many versions, fast to build (this project) | **PacketEvents + Bukkit events (hybrid)** |
-| Zero dependency, latest Paper only, team can own the network layer | NMS + Netty injection |
-| Server that already runs ProtocolLib, light packet edits (visuals, fake entities) | ProtocolLib |
-| Proxy wide connection filtering | Velocity side library |
+| Use case                                                                          | Best fit                                  |
+|-----------------------------------------------------------------------------------|-------------------------------------------|
+| Basic heuristics, minimal plugin, no extra jars                                   | Bukkit events only                        |
+| Serious anticheat, one or many versions, fast to build (this project)             | **PacketEvents + Bukkit events (hybrid)** |
+| Zero dependency, latest Paper only, team can own the network layer                | NMS + Netty injection                     |
+| Server that already runs ProtocolLib, light packet edits (visuals, fake entities) | ProtocolLib                               |
+| Proxy wide connection filtering                                                   | Velocity side library                     |
 
 ### Why PacketEvents for this project
 

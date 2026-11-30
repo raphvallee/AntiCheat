@@ -33,11 +33,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -47,6 +43,7 @@ import java.util.concurrent.CompletableFuture;
  * <pre>
  * /ac                             help
  * /ac alerts                      toggle your alerts
+ * /ac bypass                      toggle never being punished (anticheat.bypass)
  * /ac info &lt;player&gt;               VL, buffer and state of every check
  * /ac debug                       what you are debugging right now
  * /ac debug stop-all              stop every debug stream you have
@@ -81,32 +78,103 @@ public final class AntiCheatCommand {
 
     // ---------------------------------------------------------------- tree
 
-    public LiteralCommandNode<CommandSourceStack> build() {
-        return Commands.literal(LABEL)
-                .requires(source -> source.getSender().hasPermission(PERMISSION))
-                .executes(ctx -> help(ctx.getSource().getSender()))
-                .then(Commands.literal("help")
-                        .executes(ctx -> help(ctx.getSource().getSender())))
-                .then(Commands.literal("alerts")
-                        .executes(ctx -> alerts(ctx.getSource().getSender())))
-                .then(Commands.literal("info")
-                        .then(Commands.argument("player", ArgumentTypes.player())
-                                .executes(ctx -> info(ctx.getSource().getSender(), target(ctx)))))
-                .then(Commands.literal("debug")
-                        .requires(source -> source.getSender().hasPermission(Permissions.DEBUG))
-                        .executes(ctx -> debugStatus(ctx.getSource().getSender()))
-                        .then(Commands.literal(STOP_ALL)
-                                .executes(ctx -> debugStopAll(ctx.getSource().getSender())))
-                        .then(Commands.argument("player", ArgumentTypes.player())
-                                .executes(ctx -> debugMenu(ctx.getSource().getSender(), target(ctx)))
-                                .then(Commands.argument("check", StringArgumentType.word())
-                                        .suggests(this::suggestDebugTargets)
-                                        .executes(ctx -> debugToggle(ctx.getSource().getSender(), target(ctx),
-                                                StringArgumentType.getString(ctx, "check"))))))
-                .then(Commands.literal("reload")
-                        .executes(ctx -> reload(ctx.getSource().getSender())))
-                .build();
+    private static void helpLine(CommandSender sender, String usage, String description) {
+        String suggestion = usage.contains("<") ? usage.substring(0, usage.indexOf('<')) : usage;
+        sender.sendMessage(Component.text(" " + usage, NamedTextColor.YELLOW)
+                                    .append(Component.text("  " + description, NamedTextColor.GRAY))
+                                    .hoverEvent(HoverEvent.showText(Component.text("Click to type it")))
+                                    .clickEvent(ClickEvent.suggestCommand(suggestion)));
     }
+
+    /**
+     * Checks selected by {@code target}: one check id, a category name, or {@code all}. Case insensitive.
+     */
+    static List<Check> resolveTargets(PlayerData data, String target) {
+        if (target.equalsIgnoreCase(ALL)) {
+            return data.checks();
+        }
+        Check single = data.check(target);
+        if (single != null) {
+            return List.of(single);
+        }
+        List<Check> result = new ArrayList<>();
+        for (Check check : data.checks()) {
+            if (categoryName(check.info().category()).equalsIgnoreCase(target)) {
+                result.add(check);
+            }
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- help, alerts, info, reload
+
+    static String debugCommand(PlayerData data, String... arguments) {
+        StringBuilder command = new StringBuilder("/").append(LABEL).append(" debug ").append(data.uuid());
+        for (String argument : arguments) {
+            command.append(' ').append(argument);
+        }
+        return command.toString();
+    }
+
+    private static Map<CheckCategory, List<Check>> byCategory(List<Check> checks) {
+        Map<CheckCategory, List<Check>> groups = new LinkedHashMap<>();
+        for (Check check : checks) {
+            groups.computeIfAbsent(check.info().category(), k -> new ArrayList<>()).add(check);
+        }
+        return groups;
+    }
+
+    static String categoryName(CheckCategory category) {
+        return category.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static String stateOf(Check check) {
+        return check.hasFailed() ? "failed" : check.isEnabled() ? "enabled" : "disabled in config";
+    }
+
+    private static TextComponent button(String text, NamedTextColor color, String hover, String command) {
+        return Component.text("[" + text + "]", color)
+                        .hoverEvent(HoverEvent.showText(Component.text(hover)))
+                        .clickEvent(ClickEvent.runCommand(command));
+    }
+
+    public LiteralCommandNode<CommandSourceStack> build() {
+        // anticheat.bypass alone opens /ac, but only for help and bypass.
+        return Commands.literal(LABEL)
+                       .requires(source -> source.getSender().hasPermission(PERMISSION)
+                               || source.getSender().hasPermission(Permissions.BYPASS))
+                       .executes(ctx -> help(ctx.getSource().getSender()))
+                       .then(Commands.literal("help")
+                                     .executes(ctx -> help(ctx.getSource().getSender())))
+                       .then(Commands.literal("bypass")
+                                     .requires(source -> source.getSender().hasPermission(Permissions.BYPASS))
+                                     .executes(ctx -> bypass(ctx.getSource().getSender())))
+                       .then(Commands.literal("alerts")
+                                     .requires(source -> source.getSender().hasPermission(PERMISSION))
+                                     .executes(ctx -> alerts(ctx.getSource().getSender())))
+                       .then(Commands.literal("info")
+                                     .requires(source -> source.getSender().hasPermission(PERMISSION))
+                                     .then(Commands.argument("player", ArgumentTypes.player())
+                                                   .executes(ctx -> info(ctx.getSource().getSender(), target(ctx)))))
+                       .then(Commands.literal("debug")
+                                     .requires(source -> source.getSender().hasPermission(PERMISSION)
+                                             && source.getSender().hasPermission(Permissions.DEBUG))
+                                     .executes(ctx -> debugStatus(ctx.getSource().getSender()))
+                                     .then(Commands.literal(STOP_ALL)
+                                                   .executes(ctx -> debugStopAll(ctx.getSource().getSender())))
+                                     .then(Commands.argument("player", ArgumentTypes.player())
+                                                   .executes(ctx -> debugMenu(ctx.getSource().getSender(), target(ctx)))
+                                                   .then(Commands.argument("check", StringArgumentType.word())
+                                                                 .suggests(this::suggestDebugTargets)
+                                                                 .executes(ctx -> debugToggle(ctx.getSource().getSender(), target(ctx),
+                                                                         StringArgumentType.getString(ctx, "check"))))))
+                       .then(Commands.literal("reload")
+                                     .requires(source -> source.getSender().hasPermission(PERMISSION))
+                                     .executes(ctx -> reload(ctx.getSource().getSender())))
+                       .build();
+    }
+
+    // ---------------------------------------------------------------- debug
 
     private PlayerData target(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         List<Player> players = ctx.getArgument("player", PlayerSelectorArgumentResolver.class).resolve(ctx.getSource());
@@ -117,26 +185,24 @@ public final class AntiCheatCommand {
         return data;
     }
 
-    // ---------------------------------------------------------------- help, alerts, info, reload
-
     private int help(CommandSender sender) {
         sender.sendMessage(Component.text("AntiCheat commands", NamedTextColor.GOLD, TextDecoration.BOLD));
+        if (sender.hasPermission(Permissions.BYPASS)) {
+            helpLine(sender, "/ac bypass", "Toggle never being punished (you still flag)");
+        }
+        if (!sender.hasPermission(PERMISSION)) {
+            return Command.SINGLE_SUCCESS;
+        }
         helpLine(sender, "/ac alerts", "Toggle your own alerts");
         helpLine(sender, "/ac info <player>", "VL, buffer and state of every check");
-        helpLine(sender, "/ac debug <player>", "Pick checks to stream live values from");
-        helpLine(sender, "/ac debug <player> <check|category|all|off>", "Toggle a debug stream");
-        helpLine(sender, "/ac debug", "Show what you are debugging");
-        helpLine(sender, "/ac debug " + STOP_ALL, "Stop all your debug streams");
+        if (sender.hasPermission(Permissions.DEBUG)) {
+            helpLine(sender, "/ac debug <player>", "Pick checks to stream live values from");
+            helpLine(sender, "/ac debug <player> <check|category|all|off>", "Toggle a debug stream");
+            helpLine(sender, "/ac debug", "Show what you are debugging");
+            helpLine(sender, "/ac debug " + STOP_ALL, "Stop all your debug streams");
+        }
         helpLine(sender, "/ac reload", "Re-read config.yml");
         return Command.SINGLE_SUCCESS;
-    }
-
-    private static void helpLine(CommandSender sender, String usage, String description) {
-        String suggestion = usage.contains("<") ? usage.substring(0, usage.indexOf('<')) : usage;
-        sender.sendMessage(Component.text(" " + usage, NamedTextColor.YELLOW)
-                                    .append(Component.text("  " + description, NamedTextColor.GRAY))
-                                    .hoverEvent(HoverEvent.showText(Component.text("Click to type it")))
-                                    .clickEvent(ClickEvent.suggestCommand(suggestion)));
     }
 
     private int alerts(CommandSender sender) {
@@ -151,6 +217,29 @@ public final class AntiCheatCommand {
         boolean on = alerts.toggle(player.getUniqueId());
         sender.sendMessage(Component.text("Alerts " + (on ? "enabled" : "disabled") + ".",
                 on ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * {@code /ac bypass}: toggles whether the sender can be punished. Checks, alerts and logs keep running.
+     * Resets on rejoin, and turns itself off if the sender loses {@code anticheat.bypass}.
+     */
+    private int bypass(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(Component.text("Only players can bypass.", NamedTextColor.RED));
+            return 0;
+        }
+        PlayerData data = dataManager.get(player);
+        if (data == null) {
+            sender.sendMessage(Component.text("You are not tracked by the anticheat.", NamedTextColor.RED));
+            return 0;
+        }
+        boolean on = !data.isBypassing();
+        data.setBypassing(on);
+        sender.sendMessage(on
+                ? Component.text("Bypass enabled: you will not be punished. You still flag, alert and get logged.",
+                NamedTextColor.GREEN)
+                : Component.text("Bypass disabled: punishments apply again.", NamedTextColor.YELLOW));
         return Command.SINGLE_SUCCESS;
     }
 
@@ -189,7 +278,7 @@ public final class AntiCheatCommand {
         return Command.SINGLE_SUCCESS;
     }
 
-    // ---------------------------------------------------------------- debug
+    // ---------------------------------------------------------------- suggestions
 
     /**
      * {@code /ac debug}: every player the sender is debugging, with a click to stop each one.
@@ -240,6 +329,8 @@ public final class AntiCheatCommand {
                 NamedTextColor.YELLOW));
         return Command.SINGLE_SUCCESS;
     }
+
+    // ---------------------------------------------------------------- helpers
 
     /**
      * {@code /ac debug <player>}: one clickable line per check, grouped by category.
@@ -350,28 +441,6 @@ public final class AntiCheatCommand {
     }
 
     /**
-     * Checks selected by {@code target}: one check id, a category name, or {@code all}. Case insensitive.
-     */
-    static List<Check> resolveTargets(PlayerData data, String target) {
-        if (target.equalsIgnoreCase(ALL)) {
-            return data.checks();
-        }
-        Check single = data.check(target);
-        if (single != null) {
-            return List.of(single);
-        }
-        List<Check> result = new ArrayList<>();
-        for (Check check : data.checks()) {
-            if (categoryName(check.info().category()).equalsIgnoreCase(target)) {
-                result.add(check);
-            }
-        }
-        return result;
-    }
-
-    // ---------------------------------------------------------------- suggestions
-
-    /**
      * Suggests check ids, categories, {@code all} and {@code off} for the player typed before, with a
      * tooltip saying what each one does and whether it is already on. Prefix matches first; if none,
      * anything containing the typed text, so {@code "reach"} or {@code "fly"} still find their check.
@@ -421,37 +490,5 @@ public final class AntiCheatCommand {
         } catch (CommandSyntaxException | IllegalArgumentException e) {
             return null;
         }
-    }
-
-    // ---------------------------------------------------------------- helpers
-
-    static String debugCommand(PlayerData data, String... arguments) {
-        StringBuilder command = new StringBuilder("/").append(LABEL).append(" debug ").append(data.uuid());
-        for (String argument : arguments) {
-            command.append(' ').append(argument);
-        }
-        return command.toString();
-    }
-
-    private static Map<CheckCategory, List<Check>> byCategory(List<Check> checks) {
-        Map<CheckCategory, List<Check>> groups = new LinkedHashMap<>();
-        for (Check check : checks) {
-            groups.computeIfAbsent(check.info().category(), k -> new ArrayList<>()).add(check);
-        }
-        return groups;
-    }
-
-    static String categoryName(CheckCategory category) {
-        return category.name().toLowerCase(Locale.ROOT);
-    }
-
-    private static String stateOf(Check check) {
-        return check.hasFailed() ? "failed" : check.isEnabled() ? "enabled" : "disabled in config";
-    }
-
-    private static TextComponent button(String text, NamedTextColor color, String hover, String command) {
-        return Component.text("[" + text + "]", color)
-                        .hoverEvent(HoverEvent.showText(Component.text(hover)))
-                        .clickEvent(ClickEvent.runCommand(command));
     }
 }

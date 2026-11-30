@@ -30,8 +30,6 @@ bukkitPluginYaml {
     apiVersion = "26.3"
     description = "Modular anticheat core framework"
 
-    // /ac is registered with Brigadier in AntiCheatPlugin#onEnable, not here.
-
     // Packet capture (listener/PacketCaptureListener). Installed as its own plugin, not shaded.
     depend.add("packetevents")
 
@@ -41,8 +39,8 @@ bukkitPluginYaml {
             default = Permission.Default.OP
         }
         register("anticheat.bypass") {
-            description = "Never checked by the anticheat"
-            default = Permission.Default.FALSE
+            description = "Use /ac bypass to stop being punished. Checks, alerts and logs still apply"
+            default = Permission.Default.OP
         }
         register("anticheat.command") {
             description = "Use /ac"

@@ -8,12 +8,7 @@ import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.data.PlayerDataManager;
-import me.raph.anticheat.listener.CombatListener;
-import me.raph.anticheat.listener.ConnectionListener;
-import me.raph.anticheat.listener.ExemptionListener;
-import me.raph.anticheat.listener.MovementListener;
-import me.raph.anticheat.listener.PacketCaptureListener;
-import me.raph.anticheat.listener.PacketInputDispatcher;
+import me.raph.anticheat.listener.*;
 import me.raph.anticheat.violation.AlertManager;
 import me.raph.anticheat.violation.PunishmentManager;
 import me.raph.anticheat.violation.ViolationHandler;
@@ -37,7 +32,8 @@ public final class AntiCheatPlugin extends JavaPlugin {
         ConfigManager config = new ConfigManager(this, registry.ids());
         AlertManager alerts = new AlertManager(this, config::get);
         PunishmentManager punishments = new PunishmentManager(this, config::get,
-                uuid -> dataManager != null && dataManager.isDebugViewer(uuid));
+                uuid -> dataManager != null && dataManager.isDebugViewer(uuid),
+                uuid -> dataManager != null && dataManager.isBypassing(uuid));
         violationHandler = new ViolationHandler(this, config::get, alerts, punishments);
         dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, registry);
 
@@ -51,7 +47,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
         plugins.registerEvents(new ExemptionListener(dataManager), this);
         // PacketEvents is a separate plugin (plugin.yml depend), so its API is ready by now.
         packetListener = PacketEvents.getAPI().getEventManager()
-                .registerListener(new PacketCaptureListener(dataManager), PacketListenerPriority.MONITOR);
+                                     .registerListener(new PacketCaptureListener(dataManager), PacketListenerPriority.MONITOR);
 
         AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,

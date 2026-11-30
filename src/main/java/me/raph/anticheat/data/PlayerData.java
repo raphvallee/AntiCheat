@@ -1,5 +1,6 @@
 package me.raph.anticheat.data;
 
+import me.raph.anticheat.Permissions;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.check.handler.CombatHandler;
@@ -16,7 +17,6 @@ import me.raph.anticheat.util.MainThread;
 import me.raph.anticheat.violation.Violation;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
-import me.raph.anticheat.Permissions;
 import org.bukkit.Server;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
@@ -24,13 +24,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -44,13 +38,13 @@ import java.util.function.Supplier;
  */
 public final class PlayerData {
 
+    public static final UUID CONSOLE = new UUID(0L, 0L);
     private final Player player;
     private final UUID uuid;
     private final String name;
     private final Plugin plugin;
     private final Supplier<PluginConfig> config;
     private final Consumer<Violation> violationSink;
-
     private final MovementTracker movement;
     private final CombatTracker combat = new CombatTracker();
     private final TeleportTracker teleports = new TeleportTracker();
@@ -59,20 +53,19 @@ public final class PlayerData {
      * The only part of this object the Netty thread touches.
      */
     private final PacketInbox inbox = new PacketInbox();
-
     private final List<Check> checks;
     private final List<MovementHandler> movementHandlers;
     private final List<CombatHandler> combatHandlers;
     private final List<TickHandler> tickHandlers;
-
-    public static final UUID CONSOLE = new UUID(0L, 0L);
-
-    private volatile boolean bypass;
-    private volatile boolean removed;
     /**
      * Viewer to the ids of the checks they are debugging on this player.
      */
     private final Map<UUID, Set<String>> debugViewers = new ConcurrentHashMap<>();
+    /**
+     * Whether {@code /ac bypass} is on. Never set by the permission alone.
+     */
+    private volatile boolean bypassing;
+    private volatile boolean removed;
 
     /**
      * @param player        the player
@@ -113,6 +106,24 @@ public final class PlayerData {
 
     // ---------------------------------------------------------------- dispatch
 
+    private static @Nullable CommandSender resolveViewer(Server server, UUID key) {
+        return key.equals(CONSOLE) ? server.getConsoleSender() : server.getPlayer(key);
+    }
+
+    public static @Nullable UUID viewerKey(CommandSender sender) {
+        if (sender instanceof Player player) {
+            return player.getUniqueId();
+        }
+        if (sender instanceof ConsoleCommandSender) {
+            return CONSOLE;
+        }
+        return null;
+    }
+
+    private static Component debugLine(String prefix, String message) {
+        return Component.text(prefix, NamedTextColor.DARK_AQUA).append(Component.text(message, NamedTextColor.GRAY));
+    }
+
     /**
      * Sends a move to every active {@link MovementHandler}.
      */
@@ -132,6 +143,8 @@ public final class PlayerData {
             }
         }
     }
+
+    // ---------------------------------------------------------------- violations and debug
 
     /**
      * Sends an attack to every active {@link CombatHandler}.
@@ -181,8 +194,6 @@ public final class PlayerData {
         plugin.getSLF4JLogger().error("Check {} threw an exception for {}, it is now disabled for this player",
                 check.id(), name, t);
     }
-
-    // ---------------------------------------------------------------- violations and debug
 
     /**
      * Called by {@link Check#flag(String)}.
@@ -245,24 +256,6 @@ public final class PlayerData {
             }
             MainThread.run(plugin, () -> viewer.sendMessage(line));
         }
-    }
-
-    private static @Nullable CommandSender resolveViewer(Server server, UUID key) {
-        return key.equals(CONSOLE) ? server.getConsoleSender() : server.getPlayer(key);
-    }
-
-    public static @Nullable UUID viewerKey(CommandSender sender) {
-        if (sender instanceof Player player) {
-            return player.getUniqueId();
-        }
-        if (sender instanceof ConsoleCommandSender) {
-            return CONSOLE;
-        }
-        return null;
-    }
-
-    private static Component debugLine(String prefix, String message) {
-        return Component.text(prefix, NamedTextColor.DARK_AQUA).append(Component.text(message, NamedTextColor.GRAY));
     }
 
     /**
@@ -331,10 +324,15 @@ public final class PlayerData {
     }
 
     /**
-     * Re-reads the bypass permission. Main thread only.
+     * Turns {@code /ac bypass} off if the player lost {@code anticheat.bypass}, and closes debug sessions
+     * of viewers who lost {@code anticheat.debug}. Main thread only.
      */
     public void refreshPermissions() {
-        bypass = player.hasPermission(Permissions.BYPASS);
+        if (bypassing && !player.hasPermission(Permissions.BYPASS)) {
+            bypassing = false;
+            player.sendMessage(Component.text("Bypass disabled: you no longer have " + Permissions.BYPASS + ".",
+                    NamedTextColor.YELLOW));
+        }
         if (debugViewers.isEmpty()) {
             return;
         }
@@ -390,8 +388,15 @@ public final class PlayerData {
         return result;
     }
 
-    public boolean hasBypass() {
-        return bypass;
+    /**
+     * Whether {@code /ac bypass} is on: the player still flags, alerts and gets logged, but is never punished.
+     */
+    public boolean isBypassing() {
+        return bypassing;
+    }
+
+    public void setBypassing(boolean bypassing) {
+        this.bypassing = bypassing;
     }
 
     public Player player() {

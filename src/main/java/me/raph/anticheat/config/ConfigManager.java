@@ -4,11 +4,7 @@ import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.Reader;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -38,6 +34,17 @@ public final class ConfigManager {
             loaded = parse(bundledDefaults());
         }
         this.current = loaded;
+    }
+
+    private static String firstLines(String message) {
+        if (message == null) {
+            return "unknown error";
+        }
+        String[] lines = message.strip().split("\\R");
+        if (lines.length <= 3) {
+            return String.join(" ", lines);
+        }
+        return String.join(" ", lines[0], lines[1], lines[2]) + " ...";
     }
 
     /**
@@ -90,17 +97,6 @@ public final class ConfigManager {
         } catch (IOException e) {
             return new YamlConfiguration();
         }
-    }
-
-    private static String firstLines(String message) {
-        if (message == null) {
-            return "unknown error";
-        }
-        String[] lines = message.strip().split("\\R");
-        if (lines.length <= 3) {
-            return String.join(" ", lines);
-        }
-        return String.join(" ", lines[0], lines[1], lines[2]) + " ...";
     }
 
     public static final class ConfigException extends Exception {

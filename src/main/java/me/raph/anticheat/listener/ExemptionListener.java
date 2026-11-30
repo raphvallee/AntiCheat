@@ -19,11 +19,10 @@ public final class ExemptionListener implements Listener {
 
     static final int TELEPORT_MOVES = 3;
     static final long TELEPORT_MAX_MS = 1000L;
-    private static final long GAMEMODE_MS = 1000L;
-    private static final long WORLD_CHANGE_MS = 1000L;
-
     static final long VELOCITY_MIN_MS = 250L;
     static final long VELOCITY_MAX_MS = 3000L;
+    private static final long GAMEMODE_MS = 1000L;
+    private static final long WORLD_CHANGE_MS = 1000L;
     private static final int VELOCITY_MAX_PING_MS = 500;
     private static final int VELOCITY_SLACK_TICKS = 3;
     private static final int SIMULATION_LIMIT_TICKS = 60;

@@ -28,6 +28,16 @@ class DebugSessionTest {
     private final Player alice = TestFixtures.player("Alice", false);
     private final Player bob = TestFixtures.player("Bob", false);
 
+    private static <T> T proxy(Class<T> type) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                (p, method, args) -> switch (method.getName()) {
+                    case "equals" -> p == args[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "toString" -> type.getSimpleName();
+                    default -> null;
+                }));
+    }
+
     @Test
     void nobodyDebuggingByDefault() {
         assertFalse(data.isDebugging(alpha));
@@ -106,16 +116,6 @@ class DebugSessionTest {
         assertTrue(data.isRemoved());
         assertFalse(data.isDebugging(alpha));
         assertFalse(data.startDebug(alice, alpha));
-    }
-
-    private static <T> T proxy(Class<T> type) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                (p, method, args) -> switch (method.getName()) {
-                    case "equals" -> p == args[0];
-                    case "hashCode" -> System.identityHashCode(p);
-                    case "toString" -> type.getSimpleName();
-                    default -> null;
-                }));
     }
 
     @CheckInfo(name = "Alpha", category = CheckCategory.MOVEMENT, description = "a")

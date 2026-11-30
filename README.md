@@ -31,18 +31,19 @@ Join on `localhost:25565`, then `op` yourself from the console.
 
 Useful in game:
 
-| Command                                    | What it does                                                         |
-|--------------------------------------------|----------------------------------------------------------------------|
-| `/ac`                                      | Clickable help                                                       |
-| `/ac alerts`                               | Toggle your own alerts (on by default with `anticheat.alerts`)       |
-| `/ac info <player>`                        | Show VL, buffer and state of every check for that player             |
-| `/ac debug <player>`                       | Clickable menu of that player's checks, click one to toggle it       |
-| `/ac debug <player> <checkId>`             | Toggle streaming that check's per-move values and flags to you       |
-| `/ac debug <player> <category\|all>`       | Start every check in that category (or all), again to stop them      |
-| `/ac debug <player> off`                   | Stop debugging that player                                           |
-| `/ac debug`                                | List who you are debugging, with stop buttons                        |
-| `/ac debug stop-all`                       | Stop all your debug streams                                          |
-| `/ac reload`                               | Re-read `config.yml` and update enabled flags without rejoining      |
+| Command                              | What it does                                                       |
+|--------------------------------------|--------------------------------------------------------------------|
+| `/ac`                                | Clickable help                                                     |
+| `/ac alerts`                         | Toggle your own alerts (on by default with `anticheat.alerts`)     |
+| `/ac bypass`                         | Toggle never being punished (you still flag, alert and get logged) |
+| `/ac info <player>`                  | Show VL, buffer and state of every check for that player           |
+| `/ac debug <player>`                 | Clickable menu of that player's checks, click one to toggle it     |
+| `/ac debug <player> <checkId>`       | Toggle streaming that check's per-move values and flags to you     |
+| `/ac debug <player> <category\|all>` | Start every check in that category (or all), again to stop them    |
+| `/ac debug <player> off`             | Stop debugging that player                                         |
+| `/ac debug`                          | List who you are debugging, with stop buttons                      |
+| `/ac debug stop-all`                 | Stop all your debug streams                                        |
+| `/ac reload`                         | Re-read `config.yml` and update enabled flags without rejoining    |
 
 `/ac` is a Brigadier command: tab shows every check with its description, `<player>` accepts selectors
 such as `@s`, and a wrong check name gets a clear error. You can watch several checks at once,
@@ -67,12 +68,12 @@ online), so relogging does not reset it. It is not kept across a server restart.
 
 ## Permissions
 
-| Permission          | Default | Meaning                                                    |
-|---------------------|---------|------------------------------------------------------------|
-| `anticheat.command` | op      | Use `/ac`                                                  |
-| `anticheat.debug`   | op      | Use `/ac debug` (not punished while a session is open)     |
-| `anticheat.alerts`  | op      | Receive alerts                                             |
-| `anticheat.bypass`  | false   | Never flagged                                              |
+| Permission          | Default | Meaning                                                 |
+|---------------------|---------|---------------------------------------------------------|
+| `anticheat.command` | op      | Use `/ac`                                               |
+| `anticheat.debug`   | op      | Use `/ac debug` (not punished while a session is open)  |
+| `anticheat.alerts`  | op      | Receive alerts                                          |
+| `anticheat.bypass`  | op      | Use `/ac bypass`; the permission alone bypasses nothing |
 
 ## Configuration
 
@@ -105,6 +106,7 @@ Complete example, a check that flags players who jump higher than vanilla allows
 package me.raph.anticheat.check.impl.movement;
 
 import java.util.Locale;
+
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.check.CheckInfo;
@@ -149,10 +151,10 @@ Then in `CheckRegistry`:
 
 ```java
 return new CheckRegistry(List.of(
-        SpeedA::new,
-        FlyA::new,
-        ReachA::new,
-        JumpA::new
+                                 SpeedA::new,
+                         FlyA::new,
+                         ReachA::new,
+                         JumpA::new
 ));
 ```
 

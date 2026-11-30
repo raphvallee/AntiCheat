@@ -127,6 +127,15 @@ public final class PlayerDataManager {
         return false;
     }
 
+    /**
+     * Whether the player with this UUID has {@code /ac bypass} on.
+     * Such players are never punished, see {@link me.raph.anticheat.violation.PunishmentManager}.
+     */
+    public boolean isBypassing(UUID uuid) {
+        PlayerData data = players.get(uuid);
+        return data != null && data.isBypassing();
+    }
+
     public int size() {
         return players.size();
     }

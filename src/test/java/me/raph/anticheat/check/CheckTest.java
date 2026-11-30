@@ -13,8 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import static me.raph.anticheat.check.CheckRegistry.entry;
 
+import static me.raph.anticheat.check.CheckRegistry.entry;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CheckTest {
@@ -151,11 +151,29 @@ class CheckTest {
     }
 
     @Test
-    void bypassPlayerDoesNotFlag() {
+    void bypassPermissionAloneStillFlags() {
         TestCheck check = testCheck(PluginConfig.defaults(), true);
+        assertFalse(check.data().isBypassing());
         check.fail("x");
-        assertEquals(0.0, check.vl(), 1e-9);
-        assertTrue(violations.isEmpty());
+        assertEquals(1.0, check.vl(), 1e-9);
+        assertEquals(1, violations.size());
+    }
+
+    @Test
+    void bypassingPlayerStillFlags() {
+        TestCheck check = testCheck(PluginConfig.defaults(), true);
+        check.data().setBypassing(true);
+        check.fail("x");
+        assertEquals(1.0, check.vl(), 1e-9);
+        assertEquals(1, violations.size(), "bypass only skips punishments");
+    }
+
+    @Test
+    void losingBypassPermissionTurnsBypassOff() {
+        TestCheck check = testCheck(PluginConfig.defaults(), false);
+        check.data().setBypassing(true);
+        check.data().refreshPermissions();
+        assertFalse(check.data().isBypassing());
     }
 
     @Test

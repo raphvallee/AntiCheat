@@ -87,9 +87,9 @@ public abstract class Check {
     }
 
     /**
-     * Reports a violation. Does nothing if the check is disabled, the player is exempt for this
-     * check's category, or the player has the {@code anticheat.bypass} permission. Otherwise the
-     * VL goes up by one and a {@link Violation} goes to the violation pipeline.
+     * Reports a violation. Does nothing if the check is disabled or the player is exempt for this
+     * check's category. Otherwise the VL goes up by one and a {@link Violation} goes to the violation
+     * pipeline. Players with {@code /ac bypass} on still flag; only their punishments are skipped.
      *
      * @param debug short explanation with the values that caused the flag, shown in alerts and logs
      */
@@ -99,10 +99,6 @@ public abstract class Check {
         }
         if (isExempt()) {
             debug("flag ignored (exempt): " + debug);
-            return;
-        }
-        if (data.hasBypass()) {
-            debug("flag ignored (bypass): " + debug);
             return;
         }
         double previousVl = vl;
