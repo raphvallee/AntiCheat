@@ -16,7 +16,10 @@ import org.bukkit.potion.PotionEffectType;
  * Shared movement state of one player. Updated exactly once per move by the movement listener,
  * then turned into an immutable {@link MoveUpdate} for the checks.
  *
- * <p>Main thread only: {@link #process(Location, Location)} reads the world and the player's effects.
+ * <p>Main thread only: {@link #process(Vec3, boolean, int)} reads the world and the player's effects. Moves come
+ * from client packets, which only carry the new position, so the tracker keeps the previous one as the baseline.
+ * Until it has one (after joining, a teleport, a vehicle ride or lost packets) it is {@linkplain #awaitingResync()
+ * awaiting a resync}, and the next position only becomes the new baseline.
  */
 public final class MovementTracker {
 
@@ -31,8 +34,10 @@ public final class MovementTracker {
 
     private final Player player;
 
+    // Null until the first resync.
     private Vec3 lastPosition;
     private Vec3 position;
+    private boolean awaitingResync = true;
 
     private double deltaX;
     private double deltaY;
@@ -73,31 +78,37 @@ public final class MovementTracker {
     }
 
     /**
-     * Updates the state with one move and returns the snapshot for the checks.
+     * Updates the state with one move from the baseline to {@code to} and returns the snapshot for the checks.
      *
-     * @param from position before the move
-     * @param to   position after the move
+     * @param to             position claimed by the client
+     * @param clientOnGround ground state claimed by the client
+     * @param serverTick     current server tick number
+     * @throws IllegalStateException if {@link #awaitingResync()}: there is no baseline to measure the move from
      */
-    @SuppressWarnings("deprecation") // Player#isOnGround is client controlled; kept on purpose as clientOnGround only.
-    public MoveUpdate process(Location from, Location to, int serverTick) {
+    @SuppressWarnings("deprecation") // Entity#isInBubbleColumn, kept as a backup of the block scan.
+    public MoveUpdate process(Vec3 to, boolean clientOnGround, int serverTick) {
+        if (awaitingResync) {
+            throw new IllegalStateException("No baseline position, resync first");
+        }
         lastMoveTick = serverTick;
-        World world = to.getWorld();
+        World world = player.getWorld();
         double width = player.getWidth();
         double height = player.getHeight();
+        Location at = new Location(world, to.x(), to.y(), to.z());
 
-        lastPosition = Vec3.of(from);
-        position = Vec3.of(to);
+        lastPosition = position;
+        position = to;
 
         lastDeltaXZ = deltaXZ;
         lastDeltaY = deltaY;
-        deltaX = to.getX() - from.getX();
-        deltaY = to.getY() - from.getY();
-        deltaZ = to.getZ() - from.getZ();
+        deltaX = to.x() - lastPosition.x();
+        deltaY = to.y() - lastPosition.y();
+        deltaZ = to.z() - lastPosition.z();
         deltaXZ = MathUtil.hypot(deltaX, deltaZ);
 
         lastOnGround = onGround;
-        onGround = LocationUtil.isOnGround(world, to, width);
-        clientOnGround = player.isOnGround();
+        onGround = LocationUtil.isOnGround(world, at, width);
+        this.clientOnGround = clientOnGround;
         if (onGround) {
             groundTicks++;
             airTicks = 0;
@@ -106,7 +117,7 @@ public final class MovementTracker {
             groundTicks = 0;
         }
 
-        LocationUtil.Surroundings around = LocationUtil.scan(world, to, width, height);
+        LocationUtil.Surroundings around = LocationUtil.scan(world, at, width, height);
         boolean liquid = around.liquid() || player.isInWater() || player.isInLava() || player.isInBubbleColumn();
         boolean climbable = around.climbable() || player.isClimbing();
         boolean web = around.web() || player.isInPowderedSnow();
@@ -120,7 +131,7 @@ public final class MovementTracker {
         ticksSinceClimbable = since(ticksSinceClimbable, climbable);
         ticksSinceWeb = since(ticksSinceWeb, web);
         ticksSinceBounce = since(ticksSinceBounce, around.bounce());
-        ticksSinceCeiling = since(ticksSinceCeiling, LocationUtil.isHeadBlocked(world, to, width, height));
+        ticksSinceCeiling = since(ticksSinceCeiling, LocationUtil.isHeadBlocked(world, at, width, height));
 
         MoveUpdate.Environment environment = new MoveUpdate.Environment(
                 level(PotionEffectType.SPEED),
@@ -141,6 +152,41 @@ public final class MovementTracker {
                 deltaX, deltaY, deltaZ, deltaXZ, lastDeltaXZ, lastDeltaY,
                 onGround, lastOnGround, clientOnGround,
                 airTicks, groundTicks, environment);
+    }
+
+    /**
+     * Makes {@code position} the new baseline without producing a move, for when the previous position says
+     * nothing about the next one. Deltas restart at zero and the player counts as freshly on the ground, as after
+     * joining, so the first moves from here are judged leniently.
+     */
+    public void resync(Vec3 position) {
+        this.lastPosition = position;
+        this.position = position;
+        deltaX = 0.0;
+        deltaY = 0.0;
+        deltaZ = 0.0;
+        deltaXZ = 0.0;
+        lastDeltaXZ = 0.0;
+        lastDeltaY = 0.0;
+        onGround = true;
+        lastOnGround = true;
+        airTicks = 0;
+        groundTicks = 0;
+        awaitingResync = false;
+    }
+
+    /**
+     * Drops the baseline: the next position the client sends becomes the new one, unchecked.
+     */
+    public void requestResync() {
+        awaitingResync = true;
+    }
+
+    /**
+     * Whether there is no baseline, so the next position cannot be {@linkplain #process processed} as a move.
+     */
+    public boolean awaitingResync() {
+        return awaitingResync;
     }
 
     public void processVehicleMove(double length, int serverTick) {
@@ -170,10 +216,16 @@ public final class MovementTracker {
         return effect == null ? 0 : effect.getAmplifier() + 1;
     }
 
+    /**
+     * Position before the last move, {@code null} before the first resync.
+     */
     public Vec3 lastPosition() {
         return lastPosition;
     }
 
+    /**
+     * Last position the client reported (or the last resync), {@code null} before the first resync.
+     */
     public Vec3 position() {
         return position;
     }

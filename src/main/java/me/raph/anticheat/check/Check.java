@@ -37,8 +37,9 @@ public abstract class Check {
     private final CheckInfo info;
     private final String id;
 
-    // TODO(decision): vl and buffer are plain fields because all dispatch currently happens on the
-    // main thread. If dispatch moves to packet threads (phase 7), make them thread-confined or atomic.
+    // TODO(decision): vl and buffer are plain fields because all dispatch happens on the main thread: packets
+    // are captured on Netty threads but processed by PacketInputDispatcher on the main thread. If checks ever run
+    // on Netty threads, make them thread-confined or atomic.
     private double vl;
     private double buffer;
     private volatile boolean enabled;

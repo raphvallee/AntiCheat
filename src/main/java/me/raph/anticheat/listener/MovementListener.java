@@ -2,6 +2,7 @@ package me.raph.anticheat.listener;
 
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
+import me.raph.anticheat.network.PacketInput;
 import me.raph.anticheat.update.MoveUpdate;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -10,15 +11,14 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.vehicle.VehicleMoveEvent;
 
 /**
- * Turns Bukkit move events into {@link MoveUpdate}s.
+ * Turns movement into {@link MoveUpdate}s: client move packets, handed over in order by
+ * {@link PacketInputDispatcher}, and Bukkit vehicle moves (riders send no position).
  *
- * <p>Note: Paper only fires {@link PlayerMoveEvent} once the player moved more than about 0.06 blocks
- * (or turned more than 10 degrees) since the last event, so very slow moves are merged together.
- * A packet based listener (phase 7) removes that limitation without changing any check.
+ * <p>Every move packet with a position becomes one update, so checks see each client tick. Bukkit's
+ * {@code PlayerMoveEvent} merged moves shorter than about 0.06 blocks.
  */
 public final class MovementListener implements Listener {
 
@@ -28,19 +28,13 @@ public final class MovementListener implements Listener {
         this.dataManager = dataManager;
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onMove(PlayerMoveEvent event) {
-        // TODO(decision): rotation only events carry no movement, so they are not passed to checks.
-        if (!event.hasChangedPosition()) {
-            return;
-        }
-        Player player = event.getPlayer();
-        PlayerData data = dataManager.get(player);
-        if (data == null) {
-            return;
-        }
-        data.exemptions().refresh(player);
-        MoveUpdate update = data.movement().process(event.getFrom(), event.getTo(), Bukkit.getCurrentTick());
+    /**
+     * One client move, measured from the tracker's baseline. Main thread only; the caller makes sure the tracker
+     * has a baseline and no teleport is pending.
+     */
+    void handleMove(PlayerData data, PacketInput.Move move) {
+        data.exemptions().refresh(data.player());
+        MoveUpdate update = data.movement().process(move.position(), move.onGround(), Bukkit.getCurrentTick());
         data.handleMove(update);
         data.exemptions().consumeMove();
     }

@@ -8,6 +8,8 @@ import me.raph.anticheat.check.handler.TickHandler;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.data.tracker.CombatTracker;
 import me.raph.anticheat.data.tracker.MovementTracker;
+import me.raph.anticheat.data.tracker.TeleportTracker;
+import me.raph.anticheat.network.PacketInbox;
 import me.raph.anticheat.update.AttackUpdate;
 import me.raph.anticheat.update.MoveUpdate;
 import me.raph.anticheat.util.MainThread;
@@ -51,7 +53,12 @@ public final class PlayerData {
 
     private final MovementTracker movement;
     private final CombatTracker combat = new CombatTracker();
+    private final TeleportTracker teleports = new TeleportTracker();
     private final ExemptionManager exemptions = new ExemptionManager();
+    /**
+     * The only part of this object the Netty thread touches.
+     */
+    private final PacketInbox inbox = new PacketInbox();
 
     private final List<Check> checks;
     private final List<MovementHandler> movementHandlers;
@@ -409,6 +416,17 @@ public final class PlayerData {
 
     public CombatTracker combat() {
         return combat;
+    }
+
+    public TeleportTracker teleports() {
+        return teleports;
+    }
+
+    /**
+     * Packets captured on the Netty thread, waiting to be processed on the main thread.
+     */
+    public PacketInbox inbox() {
+        return inbox;
     }
 
     public ExemptionManager exemptions() {

@@ -16,13 +16,17 @@ The plugin jar is written to `build/libs/AntiCheat-<version>.jar`. The build als
 
 Requirements: nothing to install. Gradle downloads a Java 25 toolchain if none is found.
 
+On a server, the plugin needs [PacketEvents](https://modrinth.com/plugin/packetevents) 2.14.0 or newer
+installed as a plugin (it is not shaded).
+
 ## Run a test server
 
 ```sh
 ./gradlew runServer
 ```
 
-This downloads Paper 26.3, starts it in `run/` with the plugin installed and the EULA accepted.
+This downloads Paper 26.3 and PacketEvents, starts it in `run/` with the plugin installed and the EULA
+accepted.
 Join on `localhost:25565`, then `op` yourself from the console.
 
 Useful in game:
