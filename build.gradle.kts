@@ -9,10 +9,12 @@ plugins {
 repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
+    maven("https://repo.codemc.io/repository/maven-releases/")
 }
 
 dependencies {
     compileOnly(libs.paper.api)
+    compileOnly(libs.packetevents.spigot)
 
     // The Paper API is needed at test runtime too, because tests build PlayerData around a proxied Player.
     testImplementation(libs.paper.api)
@@ -29,6 +31,9 @@ bukkitPluginYaml {
     description = "Modular anticheat core framework"
 
     // /ac is registered with Brigadier in AntiCheatPlugin#onEnable, not here.
+
+    // Packet capture (listener/PacketCaptureListener). Installed as its own plugin, not shaded.
+    depend.add("packetevents")
 
     permissions {
         register("anticheat.alerts") {
@@ -66,6 +71,9 @@ tasks {
 
     runServer {
         minecraftVersion(libs.versions.minecraft.get())
+        downloadPlugins {
+            modrinth("packetevents", "${libs.versions.packetevents.get()}+spigot")
+        }
         jvmArgs("-Xms4G", "-Xmx4G", "-Dcom.mojang.eula.agree=true")
     }
 }

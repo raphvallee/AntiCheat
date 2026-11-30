@@ -3,7 +3,8 @@ package me.raph.anticheat.data;
 /**
  * Reasons a player is temporarily not checked.
  *
- * <p>Timed types are set by {@link me.raph.anticheat.listener.ExemptionListener}. Live types are computed
+ * <p>Timed types are set by {@link me.raph.anticheat.listener.ExemptionListener}, and by
+ * {@link me.raph.anticheat.listener.PacketInputDispatcher} for teleport confirms and resyncs. Live types are computed
  * from the player state by {@link ExemptionManager#refresh(org.bukkit.entity.Player)} and stay active for
  * {@link #liveGraceMillis()} after the state ends, so the movement right after (landing, leaving a boat)
  * is not checked either.
@@ -25,6 +26,10 @@ public enum ExemptType {
      * Changed world.
      */
     WORLD_CHANGE(0L),
+    /**
+     * Packets were lost (the player's packet inbox overflowed), so the anticheat restarted from a fresh position.
+     */
+    RESYNC(0L),
     /**
      * Live: creative or spectator mode. Also set for a moment after a game mode change.
      */

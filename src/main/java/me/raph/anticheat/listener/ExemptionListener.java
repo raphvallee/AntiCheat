@@ -18,7 +18,7 @@ import org.bukkit.util.Vector;
 public final class ExemptionListener implements Listener {
 
     static final int TELEPORT_MOVES = 3;
-    private static final long TELEPORT_MAX_MS = 1000L;
+    static final long TELEPORT_MAX_MS = 1000L;
     private static final long GAMEMODE_MS = 1000L;
     private static final long WORLD_CHANGE_MS = 1000L;
 
