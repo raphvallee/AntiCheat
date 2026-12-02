@@ -2,8 +2,8 @@ package me.raph.anticheat.listener;
 
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
-import me.raph.anticheat.network.PacketInput;
 import me.raph.anticheat.update.MoveUpdate;
+import me.raph.anticheat.update.Vec3;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
@@ -32,9 +32,9 @@ public final class MovementListener implements Listener {
      * One client move, measured from the tracker's baseline. Main thread only; the caller makes sure the tracker
      * has a baseline and no teleport is pending.
      */
-    void handleMove(PlayerData data, PacketInput.Move move) {
+    void handleMove(PlayerData data, Vec3 position, boolean onGround) {
         data.exemptions().refresh(data.player());
-        MoveUpdate update = data.movement().process(move.position(), move.onGround(), Bukkit.getCurrentTick());
+        MoveUpdate update = data.movement().process(position, onGround, Bukkit.getCurrentTick());
         data.handleMove(update);
         data.exemptions().consumeMove();
     }

@@ -37,4 +37,38 @@ public final class MathUtil {
         double dz = pz - clamp(pz, minZ, maxZ);
         return length(dx, dy, dz);
     }
+
+    /**
+     * Greatest common divisor of two positive decimals, within {@code 1e-4}. Used to recover the mouse
+     * sensitivity step from rotation changes.
+     */
+    public static double gcd(double a, double b) {
+        double x = Math.abs(a);
+        double y = Math.abs(b);
+        if (x < y) {
+            double swap = x;
+            x = y;
+            y = swap;
+        }
+        // Bounded: decimals never reach exactly zero, the tolerance ends the loop.
+        for (int i = 0; i < 64 && y > 1.0E-4; i++) {
+            double remainder = x % y;
+            x = y;
+            y = remainder;
+        }
+        return x;
+    }
+
+    /**
+     * Wraps an angle in degrees to -180 (inclusive) to 180 (exclusive).
+     */
+    public static float wrapDegrees(float degrees) {
+        float wrapped = degrees % 360f;
+        if (wrapped >= 180f) {
+            wrapped -= 360f;
+        } else if (wrapped < -180f) {
+            wrapped += 360f;
+        }
+        return wrapped;
+    }
 }

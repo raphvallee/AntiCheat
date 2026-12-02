@@ -12,7 +12,21 @@ import static org.junit.jupiter.api.Assertions.*;
 class PacketInboxTest {
 
     private static PacketInput attack(int id) {
-        return new PacketInput.Attack(id, 0L);
+        return new ClientPacket.Attack(id);
+    }
+
+    private static PacketInput next(PacketInbox inbox) {
+        PacketInbox.Received received = inbox.poll();
+        return received == null ? null : received.input();
+    }
+
+    @Test
+    void stampsCaptureTime() {
+        PacketInbox inbox = new PacketInbox(4);
+        inbox.offer(attack(1), 42L);
+        PacketInbox.Received received = inbox.poll();
+        assertNotNull(received);
+        assertEquals(42L, received.nanoTime());
     }
 
     @Test
@@ -21,9 +35,9 @@ class PacketInboxTest {
         inbox.offer(attack(1));
         inbox.offer(attack(2));
         inbox.offer(attack(3));
-        assertEquals(attack(1), inbox.poll());
-        assertEquals(attack(2), inbox.poll());
-        assertEquals(attack(3), inbox.poll());
+        assertEquals(attack(1), next(inbox));
+        assertEquals(attack(2), next(inbox));
+        assertEquals(attack(3), next(inbox));
         assertNull(inbox.poll());
         assertEquals(0, inbox.size());
     }
@@ -35,7 +49,7 @@ class PacketInboxTest {
         assertTrue(inbox.offer(attack(2)));
         assertFalse(inbox.offer(attack(3)), "full");
 
-        assertEquals(attack(1), inbox.poll());
+        assertEquals(attack(1), next(inbox));
         // Room again, but accepting now would leave a hole where input 3 was.
         assertFalse(inbox.offer(attack(4)), "still recovering");
 
@@ -43,7 +57,7 @@ class PacketInboxTest {
         assertNull(inbox.poll(), "inputs from before the hole are discarded");
         assertEquals(0, inbox.size());
         assertTrue(inbox.offer(attack(5)));
-        assertEquals(attack(5), inbox.poll());
+        assertEquals(attack(5), next(inbox));
     }
 
     @Test
@@ -51,7 +65,7 @@ class PacketInboxTest {
         PacketInbox inbox = new PacketInbox(4);
         inbox.offer(attack(1));
         assertFalse(inbox.clearIfOverflowed());
-        assertEquals(attack(1), inbox.poll());
+        assertEquals(attack(1), next(inbox));
     }
 
     @Test

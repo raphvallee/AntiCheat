@@ -250,6 +250,11 @@ public final class AntiCheatCommand {
             sender.sendMessage(Component.text(String.format(Locale.ROOT, " %s  vl=%.2f  buffer=%.2f  [%s]",
                     check.id(), check.vl(), check.buffer(), state), NamedTextColor.GRAY));
         }
+        sender.sendMessage(Component.text(String.format(Locale.ROOT,
+                " transaction ping=%dms (avg %dms)  pending=%d  entities=%d  chunks=%d  setbacks=%d",
+                data.latency().pingMillis(), data.latency().averagePingMillis(), data.latency().pending(),
+                data.entities().size(), data.world().trackedChunks(), data.setbacks().count()),
+                NamedTextColor.DARK_GRAY));
         return Command.SINGLE_SUCCESS;
     }
 

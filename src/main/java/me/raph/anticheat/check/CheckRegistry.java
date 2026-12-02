@@ -3,6 +3,10 @@ package me.raph.anticheat.check;
 import me.raph.anticheat.check.impl.combat.ReachA;
 import me.raph.anticheat.check.impl.movement.FlyA;
 import me.raph.anticheat.check.impl.movement.SpeedA;
+import me.raph.anticheat.check.impl.packet.BadPacketsA;
+import me.raph.anticheat.check.impl.packet.BadPacketsB;
+import me.raph.anticheat.check.impl.player.SprintA;
+import me.raph.anticheat.check.impl.player.TimerA;
 import me.raph.anticheat.data.PlayerData;
 
 import java.util.*;
@@ -37,7 +41,11 @@ public final class CheckRegistry {
         return new CheckRegistry(List.of(
                 entry(SpeedA.class, SpeedA::new),
                 entry(FlyA.class, FlyA::new),
-                entry(ReachA.class, ReachA::new)
+                entry(ReachA.class, ReachA::new),
+                entry(BadPacketsA.class, BadPacketsA::new),
+                entry(BadPacketsB.class, BadPacketsB::new),
+                entry(SprintA.class, SprintA::new),
+                entry(TimerA.class, TimerA::new)
         ));
     }
 

@@ -3,16 +3,37 @@ package me.raph.anticheat.data;
 import me.raph.anticheat.Permissions;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckRegistry;
+import me.raph.anticheat.check.handler.ClientPacketHandler;
+import me.raph.anticheat.check.handler.ClientTickHandler;
 import me.raph.anticheat.check.handler.CombatHandler;
 import me.raph.anticheat.check.handler.MovementHandler;
+import me.raph.anticheat.check.handler.RotationHandler;
+import me.raph.anticheat.check.handler.ServerPacketHandler;
 import me.raph.anticheat.check.handler.TickHandler;
+import me.raph.anticheat.check.handler.TransactionHandler;
+import me.raph.anticheat.check.handler.VelocityHandler;
+import me.raph.anticheat.client.ClientEntities;
+import me.raph.anticheat.client.ClientInventory;
+import me.raph.anticheat.client.ClientPlayer;
+import me.raph.anticheat.client.ClientStateProcessor;
+import me.raph.anticheat.client.ClientWorld;
 import me.raph.anticheat.config.PluginConfig;
+import me.raph.anticheat.data.tracker.ClientTickTracker;
 import me.raph.anticheat.data.tracker.CombatTracker;
 import me.raph.anticheat.data.tracker.MovementTracker;
+import me.raph.anticheat.data.tracker.RotationTracker;
 import me.raph.anticheat.data.tracker.TeleportTracker;
+import me.raph.anticheat.latency.TransactionTracker;
+import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.network.PacketInbox;
+import me.raph.anticheat.network.PlayerConnection;
+import me.raph.anticheat.network.ServerPacket;
 import me.raph.anticheat.update.AttackUpdate;
+import me.raph.anticheat.update.ClientTickUpdate;
 import me.raph.anticheat.update.MoveUpdate;
+import me.raph.anticheat.update.RotationUpdate;
+import me.raph.anticheat.update.TransactionUpdate;
+import me.raph.anticheat.update.VelocityUpdate;
 import me.raph.anticheat.util.MainThread;
 import me.raph.anticheat.violation.Violation;
 import net.kyori.adventure.text.Component;
@@ -30,8 +51,18 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Everything the anticheat knows about one online player: trackers, exemptions and their own instance
- * of every check. Created on join, dropped on quit.
+ * Everything the anticheat knows about one online player: trackers, the latency compensated client view,
+ * exemptions and their own instance of every check. Created on join, dropped on quit.
+ *
+ * <p>What checks read from here:
+ * <ul>
+ *   <li>{@link #latency()}: transactions, ping, and scheduling code for when the client received something;</li>
+ *   <li>{@link #self()}: the player as their client sees them (abilities, effects, attributes, health, input);</li>
+ *   <li>{@link #entities()}: every entity the client sees, with compensated positions and hitboxes;</li>
+ *   <li>{@link #world()}: the blocks the client sees;</li>
+ *   <li>{@link #inventory()}: held slot, open window, inventory content;</li>
+ *   <li>{@link #movement()}, {@link #rotations()}, {@link #combat()}, {@link #teleports()}: shared trackers.</li>
+ * </ul>
  *
  * <p>The {@code handleX} methods are the only way updates reach checks. Each check runs inside its own
  * try/catch: a check that throws is logged once and turned off for this player, the others keep running.
@@ -48,15 +79,30 @@ public final class PlayerData {
     private final MovementTracker movement;
     private final CombatTracker combat = new CombatTracker();
     private final TeleportTracker teleports = new TeleportTracker();
+    private final RotationTracker rotations = new RotationTracker();
+    private final ClientTickTracker clientTicks = new ClientTickTracker();
     private final ExemptionManager exemptions = new ExemptionManager();
+    private final SetbackManager setbacks = new SetbackManager();
     /**
      * The only part of this object the Netty thread touches.
      */
-    private final PacketInbox inbox = new PacketInbox();
+    private final PlayerConnection connection;
+    private final TransactionTracker latency;
+    private final ClientPlayer self;
+    private final ClientEntities entities;
+    private final ClientWorld world;
+    private final ClientInventory inventory;
+    private final ClientStateProcessor clientState;
     private final List<Check> checks;
     private final List<MovementHandler> movementHandlers;
     private final List<CombatHandler> combatHandlers;
     private final List<TickHandler> tickHandlers;
+    private final List<ClientPacketHandler> clientPacketHandlers;
+    private final List<ServerPacketHandler> serverPacketHandlers;
+    private final List<RotationHandler> rotationHandlers;
+    private final List<ClientTickHandler> clientTickHandlers;
+    private final List<VelocityHandler> velocityHandlers;
+    private final List<TransactionHandler> transactionHandlers;
     /**
      * Viewer to the ids of the checks they are debugging on this player.
      */
@@ -76,6 +122,14 @@ public final class PlayerData {
      */
     public PlayerData(Player player, Plugin plugin, Supplier<PluginConfig> config,
                       Consumer<Violation> violationSink, CheckRegistry registry) {
+        this(player, plugin, config, violationSink, registry, new PlayerConnection(null));
+    }
+
+    /**
+     * @param connection the player's network side, which may already hold packets captured before the join
+     */
+    public PlayerData(Player player, Plugin plugin, Supplier<PluginConfig> config,
+                      Consumer<Violation> violationSink, CheckRegistry registry, PlayerConnection connection) {
         this.player = Objects.requireNonNull(player, "player");
         this.uuid = player.getUniqueId();
         this.name = player.getName();
@@ -83,25 +137,39 @@ public final class PlayerData {
         this.config = Objects.requireNonNull(config, "config");
         this.violationSink = Objects.requireNonNull(violationSink, "violationSink");
         this.movement = new MovementTracker(player);
+        this.connection = Objects.requireNonNull(connection, "connection");
+        this.latency = new TransactionTracker(connection, plugin.getSLF4JLogger());
+        this.self = new ClientPlayer(latency, player);
+        this.entities = new ClientEntities(latency, player::getWorld);
+        this.world = new ClientWorld(latency, player::getWorld);
+        this.inventory = new ClientInventory(latency, heldSlot(player));
+        this.clientState = new ClientStateProcessor(latency, self, entities, world, inventory, this::handleVelocity);
 
         this.checks = registry.create(this);
-        List<MovementHandler> movement = new ArrayList<>();
-        List<CombatHandler> combat = new ArrayList<>();
-        List<TickHandler> tick = new ArrayList<>();
+        this.movementHandlers = handlers(checks, MovementHandler.class);
+        this.combatHandlers = handlers(checks, CombatHandler.class);
+        this.tickHandlers = handlers(checks, TickHandler.class);
+        this.clientPacketHandlers = handlers(checks, ClientPacketHandler.class);
+        this.serverPacketHandlers = handlers(checks, ServerPacketHandler.class);
+        this.rotationHandlers = handlers(checks, RotationHandler.class);
+        this.clientTickHandlers = handlers(checks, ClientTickHandler.class);
+        this.velocityHandlers = handlers(checks, VelocityHandler.class);
+        this.transactionHandlers = handlers(checks, TransactionHandler.class);
+    }
+
+    private static int heldSlot(Player player) {
+        org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
+        return inventory == null ? 0 : inventory.getHeldItemSlot();
+    }
+
+    private static <H> List<H> handlers(List<Check> checks, Class<H> type) {
+        List<H> result = new ArrayList<>();
         for (Check check : checks) {
-            if (check instanceof MovementHandler handler) {
-                movement.add(handler);
-            }
-            if (check instanceof CombatHandler handler) {
-                combat.add(handler);
-            }
-            if (check instanceof TickHandler handler) {
-                tick.add(handler);
+            if (type.isInstance(check)) {
+                result.add(type.cast(check));
             }
         }
-        this.movementHandlers = List.copyOf(movement);
-        this.combatHandlers = List.copyOf(combat);
-        this.tickHandlers = List.copyOf(tick);
+        return List.copyOf(result);
     }
 
     // ---------------------------------------------------------------- dispatch
@@ -125,10 +193,10 @@ public final class PlayerData {
     }
 
     /**
-     * Sends a move to every active {@link MovementHandler}.
+     * Calls {@code call} on every active handler, each in its own try/catch.
      */
-    public void handleMove(MoveUpdate update) {
-        for (MovementHandler handler : movementHandlers) {
+    private <H> void dispatch(List<H> handlers, Consumer<H> call) {
+        for (H handler : handlers) {
             Check check = (Check) handler;
             if (removed) {
                 return;
@@ -137,54 +205,69 @@ public final class PlayerData {
                 continue;
             }
             try {
-                handler.handleMove(update);
+                call.accept(handler);
             } catch (Throwable t) {
                 fail(check, t);
             }
         }
     }
 
-    // ---------------------------------------------------------------- violations and debug
+    /**
+     * Sends a move to every active {@link MovementHandler}.
+     */
+    public void handleMove(MoveUpdate update) {
+        dispatch(movementHandlers, handler -> handler.handleMove(update));
+    }
 
     /**
      * Sends an attack to every active {@link CombatHandler}.
      */
     public void handleAttack(AttackUpdate update) {
-        for (CombatHandler handler : combatHandlers) {
-            Check check = (Check) handler;
-            if (removed) {
-                return;
-            }
-            if (!check.isActive()) {
-                continue;
-            }
-            try {
-                handler.handleAttack(update);
-            } catch (Throwable t) {
-                fail(check, t);
-            }
-        }
+        dispatch(combatHandlers, handler -> handler.handleAttack(update));
     }
 
     /**
      * Ticks every active {@link TickHandler}.
      */
     public void handleTick() {
-        for (TickHandler handler : tickHandlers) {
-            Check check = (Check) handler;
-            if (removed) {
-                return;
-            }
-            if (!check.isActive()) {
-                continue;
-            }
-            try {
-                handler.handleTick();
-            } catch (Throwable t) {
-                fail(check, t);
-            }
+        dispatch(tickHandlers, TickHandler::handleTick);
+    }
+
+    /**
+     * Sends a client packet to every active {@link ClientPacketHandler}, before the client view applies it.
+     */
+    public void handleClientPacket(ClientPacket packet, long receivedNanos) {
+        if (!clientPacketHandlers.isEmpty()) {
+            dispatch(clientPacketHandlers, handler -> handler.handleClientPacket(packet, receivedNanos));
         }
     }
+
+    /**
+     * Sends a server packet to every active {@link ServerPacketHandler}, after the client view scheduled it.
+     */
+    public void handleServerPacket(ServerPacket packet, long sentNanos) {
+        if (!serverPacketHandlers.isEmpty()) {
+            dispatch(serverPacketHandlers, handler -> handler.handleServerPacket(packet, sentNanos));
+        }
+    }
+
+    public void handleRotation(RotationUpdate update) {
+        dispatch(rotationHandlers, handler -> handler.handleRotation(update));
+    }
+
+    public void handleClientTick(ClientTickUpdate update) {
+        dispatch(clientTickHandlers, handler -> handler.handleClientTick(update));
+    }
+
+    public void handleVelocity(VelocityUpdate update) {
+        dispatch(velocityHandlers, handler -> handler.handleVelocity(update));
+    }
+
+    public void handleTransaction(TransactionUpdate update) {
+        dispatch(transactionHandlers, handler -> handler.handleTransaction(update));
+    }
+
+    // ---------------------------------------------------------------- violations and debug
 
     private void fail(Check check, Throwable t) {
         if (t instanceof VirtualMachineError error) {
@@ -431,7 +514,65 @@ public final class PlayerData {
      * Packets captured on the Netty thread, waiting to be processed on the main thread.
      */
     public PacketInbox inbox() {
-        return inbox;
+        return connection.inbox();
+    }
+
+    /**
+     * The network side of the player (inbox, transaction sending). Thread safe.
+     */
+    public PlayerConnection connection() {
+        return connection;
+    }
+
+    /**
+     * Latency compensation: transactions, ping, and tasks run when the client received what was sent so far.
+     */
+    public TransactionTracker latency() {
+        return latency;
+    }
+
+    /**
+     * The player as their own client sees them.
+     */
+    public ClientPlayer self() {
+        return self;
+    }
+
+    /**
+     * Every entity the client sees.
+     */
+    public ClientEntities entities() {
+        return entities;
+    }
+
+    /**
+     * The blocks the client sees.
+     */
+    public ClientWorld world() {
+        return world;
+    }
+
+    public ClientInventory inventory() {
+        return inventory;
+    }
+
+    /**
+     * Applies packets to the client view. Framework internal: only the packet dispatcher calls it.
+     */
+    public ClientStateProcessor clientState() {
+        return clientState;
+    }
+
+    public RotationTracker rotations() {
+        return rotations;
+    }
+
+    public ClientTickTracker clientTicks() {
+        return clientTicks;
+    }
+
+    public SetbackManager setbacks() {
+        return setbacks;
     }
 
     public ExemptionManager exemptions() {
