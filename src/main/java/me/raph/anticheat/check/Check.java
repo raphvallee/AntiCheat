@@ -1,6 +1,11 @@
 package me.raph.anticheat.check;
 
+import me.raph.anticheat.client.ClientEntities;
+import me.raph.anticheat.client.ClientInventory;
+import me.raph.anticheat.client.ClientPlayer;
+import me.raph.anticheat.client.ClientWorld;
 import me.raph.anticheat.data.PlayerData;
+import me.raph.anticheat.latency.TransactionTracker;
 import me.raph.anticheat.violation.Violation;
 
 import java.util.Objects;
@@ -11,9 +16,9 @@ import java.util.Objects;
  * <h2>How to write a check</h2>
  * <ol>
  *   <li>Create a {@code final} class extending {@code Check}, annotated with {@link CheckInfo}.</li>
- *   <li>Implement one or more handler interfaces ({@link me.raph.anticheat.check.handler.MovementHandler},
- *       {@link me.raph.anticheat.check.handler.CombatHandler}, {@link me.raph.anticheat.check.handler.TickHandler}).
- *       The framework finds them with {@code instanceof}, no registration needed.</li>
+ *   <li>Implement one or more handler interfaces from {@link me.raph.anticheat.check.handler}: movement, combat,
+ *       rotation, client tick, velocity, transaction, raw client or server packets, server tick. The framework
+ *       finds them with {@code instanceof}, no registration needed.</li>
  *   <li>Add a public constructor taking a {@link PlayerData} and calling {@code super(data)}.</li>
  *   <li>Add one line to {@link CheckRegistry#defaults()}.</li>
  * </ol>
@@ -24,6 +29,9 @@ import java.util.Objects;
  *       Never use a {@code Map<UUID, ...>} inside a check.</li>
  *   <li>Only use the data in the update records and in {@link PlayerData}. Never call Bukkit APIs
  *       with side effects, and never register listeners.</li>
+ *   <li>Judge the player against what their client sees, not the server: {@link #self()}, {@link #entities()},
+ *       {@link #world()} and {@link #inventory()} are latency compensated. Around a change, flag only when every
+ *       value the client may have forbids the action ({@code Compensated#allMatch}).</li>
  *   <li>Only detect. Call {@link #flag(String)} when the player cheats; kicking, alerting and logging
  *       are done by the violation pipeline.</li>
  *   <li>Exemptions are handled centrally. Call {@link #isExempt()} to skip work (and avoid filling the
@@ -139,10 +147,60 @@ public abstract class Check {
     }
 
     /**
+     * Asks the framework to teleport the player back to the last position no check objected to, once the current
+     * packet has gone through every check. Use it with {@link #flag(String)} in checks where the cheat gives an
+     * advantage on its own (moving through walls, flying). Ignored while the check is disabled or the player is
+     * exempt, when setbacks are off in the config, and for players with {@code /ac bypass} on.
+     *
+     * @param reason short explanation, logged with the setback
+     */
+    protected final void setback(String reason) {
+        if (!enabled || isExempt()) {
+            return;
+        }
+        data.setbacks().request(id + ": " + reason);
+    }
+
+    /**
      * The player this check instance belongs to.
      */
     protected final PlayerData data() {
         return data;
+    }
+
+    /**
+     * Shortcut for {@code data().latency()}: transactions, ping and latency compensated scheduling.
+     */
+    protected final TransactionTracker latency() {
+        return data.latency();
+    }
+
+    /**
+     * Shortcut for {@code data().self()}: the player as their own client sees them.
+     */
+    protected final ClientPlayer self() {
+        return data.self();
+    }
+
+    /**
+     * Shortcut for {@code data().entities()}: every entity the client sees.
+     */
+    protected final ClientEntities entities() {
+        return data.entities();
+    }
+
+    /**
+     * Shortcut for {@code data().world()}: the blocks the client sees.
+     */
+    protected final ClientWorld world() {
+        return data.world();
+    }
+
+    /**
+     * Shortcut for {@code data().inventory()}.
+     */
+    protected final ClientInventory inventory() {
+        return data.inventory();
     }
 
     /**

@@ -30,6 +30,35 @@ checks:
     enabled: true
     punishments:
       10: "kick %player% Unfair advantage"
+  BadPacketsA:
+    enabled: true
+    punishments:
+      1: "kick %player% Invalid packet"
+  BadPacketsB:
+    enabled: true
+  SprintA:
+    enabled: true
+  # Experimental: alerts only, never punishes.
+  TimerA:
+    enabled: true
+
+# The framework under the checks.
+framework:
+  # Keep a copy of the chunks sent to each player, so checks read the blocks the client sees (latency
+  # compensated). Costs about as much memory per player as the client itself holds. When false, checks read
+  # the server world instead.
+  client-world: true
+  # Let checks teleport cheaters back to their last legit position (Check#setback).
+  setbacks: true
+  packet-limit:
+    # Packets a client may send per second. Extra packets are dropped and the client is kicked. 0 disables.
+    max-per-second: 1000
+    kick-message: "You are sending too many packets"
+  transaction-timeout:
+    # Seconds a client may leave a transaction (ping) unanswered before it is kicked. A frozen or cheating
+    # client stops answering to hide what it does. 0 disables.
+    seconds: 60
+    kick-message: "Timed out"
 
 logging:
   # Append every violation to plugins/AntiCheat/violations.log

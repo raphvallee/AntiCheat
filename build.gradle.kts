@@ -18,6 +18,8 @@ dependencies {
 
     // The Paper API is needed at test runtime too, because tests build PlayerData around a proxied Player.
     testImplementation(libs.paper.api)
+    // Packet records and the client view carry a few PacketEvents types (chunk sections, item stacks).
+    testImplementation(libs.packetevents.spigot)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

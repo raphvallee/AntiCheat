@@ -5,7 +5,8 @@ import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.data.tracker.CombatTracker;
 import me.raph.anticheat.data.tracker.MovementTracker;
-import me.raph.anticheat.network.PacketInput;
+import me.raph.anticheat.client.TrackedEntity;
+import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.update.AttackUpdate;
 import me.raph.anticheat.update.Box;
 import me.raph.anticheat.update.Vec3;
@@ -16,6 +17,8 @@ import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.*;
 import org.bukkit.util.Vector;
 import org.jspecify.annotations.Nullable;
+
+import java.util.concurrent.TimeUnit;
 
 /**
  * Turns attack packets, handed over in order by {@link PacketInputDispatcher}, into {@link AttackUpdate}s.
@@ -75,9 +78,31 @@ public final class CombatListener {
     }
 
     /**
-     * One attack packet. Main thread only.
+     * Highest entity interaction range the client may have right now (an attribute change in flight counts).
      */
-    void handleAttack(PlayerData data, PacketInput.Attack attack) {
+    private static double clientReach(PlayerData data) {
+        double max = 0.0;
+        for (double value : data.self().attribute(Attribute.ENTITY_INTERACTION_RANGE).possible()) {
+            max = Math.max(max, value);
+        }
+        return max > 0.0 ? max : DEFAULT_REACH;
+    }
+
+    /**
+     * Every place the attacker's client may have shown the target, or {@code null} if the client view does not know
+     * the target.
+     */
+    private static @Nullable Box clientTargetBox(PlayerData data, int entityId) {
+        TrackedEntity tracked = data.entities().get(entityId);
+        return tracked == null ? null : data.entities().possibleBox(tracked);
+    }
+
+    /**
+     * One attack packet. Main thread only.
+     *
+     * @param receivedNanos {@link System#nanoTime()} when the packet arrived
+     */
+    void handleAttack(PlayerData data, ClientPacket.Attack attack, long receivedNanos) {
         Player attacker = data.player();
         Entity target = SpigotConversionUtil.getEntityById(attacker.getWorld(), attack.entityId());
         if (!isAttackable(attacker, target)) {
@@ -86,7 +111,9 @@ public final class CombatListener {
         int tick = Bukkit.getCurrentTick();
 
         CombatTracker combat = data.combat();
-        combat.process(target.getUniqueId(), attack.receivedAt(), tick);
+        // Epoch millis of the arrival, not of this batch: the delay between two attacks must survive batching.
+        long receivedAt = System.currentTimeMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - receivedNanos);
+        combat.process(target.getUniqueId(), receivedAt, tick);
 
         Vec3 eye = eye(attacker, data.movement());
         Box box = Box.of(target.getBoundingBox());
@@ -103,7 +130,8 @@ public final class CombatListener {
                 attacker.getPing(),
                 recentMovement(attacker, data, tick),
                 targetMovement(target, tick),
-                reach(attacker)));
+                Math.max(reach(attacker), clientReach(data)),
+                clientTargetBox(data, attack.entityId())));
     }
 
     private double targetMovement(Entity target, int tick) {

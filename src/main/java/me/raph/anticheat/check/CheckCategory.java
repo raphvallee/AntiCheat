@@ -5,7 +5,22 @@ package me.raph.anticheat.check;
  * see {@link me.raph.anticheat.data.ExemptionManager#isExempt(CheckCategory)}.
  */
 public enum CheckCategory {
+    /**
+     * Movement checks. Every exemption applies.
+     */
     MOVEMENT,
+    /**
+     * Combat checks. Only join, teleport, world change and game mode exemptions apply, otherwise every hit taken
+     * would exempt the attacker.
+     */
     COMBAT,
-    PLAYER
+    /**
+     * Player state checks (sprinting, inventory, interaction). Every exemption applies.
+     */
+    PLAYER,
+    /**
+     * Protocol checks: packets that are invalid or out of order whatever the player is doing. No exemption
+     * applies, a vanilla client never sends them.
+     */
+    PACKET
 }

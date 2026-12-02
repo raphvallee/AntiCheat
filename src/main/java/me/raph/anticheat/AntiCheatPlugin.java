@@ -9,6 +9,7 @@ import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.listener.*;
+import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.violation.AlertManager;
 import me.raph.anticheat.violation.PunishmentManager;
 import me.raph.anticheat.violation.ViolationHandler;
@@ -17,6 +18,9 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Plugin entry point. Only builds and wires the managers, no logic lives here.
  */
@@ -24,7 +28,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
     private PlayerDataManager dataManager;
     private ViolationHandler violationHandler;
-    private @Nullable PacketListenerCommon packetListener;
+    private final List<PacketListenerCommon> packetListeners = new ArrayList<>();
 
     @Override
     public void onEnable() {
@@ -35,19 +39,23 @@ public final class AntiCheatPlugin extends JavaPlugin {
                 uuid -> dataManager != null && dataManager.isDebugViewer(uuid),
                 uuid -> dataManager != null && dataManager.isBypassing(uuid));
         violationHandler = new ViolationHandler(this, config::get, alerts, punishments);
-        dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, registry);
+        ConnectionManager connections = new ConnectionManager();
+        dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, registry, connections);
 
         MovementListener movement = new MovementListener(dataManager);
         PacketInputDispatcher packetInputs = new PacketInputDispatcher(dataManager, movement,
-                new CombatListener(dataManager), getSLF4JLogger());
+                new CombatListener(dataManager), config::get, getSLF4JLogger());
 
         PluginManager plugins = getServer().getPluginManager();
         plugins.registerEvents(new ConnectionListener(dataManager, alerts, punishments), this);
         plugins.registerEvents(movement, this);
         plugins.registerEvents(new ExemptionListener(dataManager), this);
+        plugins.registerEvents(new TransactionListener(dataManager), this);
         // PacketEvents is a separate plugin (plugin.yml depend), so its API is ready by now.
-        packetListener = PacketEvents.getAPI().getEventManager()
-                                     .registerListener(new PacketCaptureListener(dataManager), PacketListenerPriority.MONITOR);
+        packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
+                new PacketLimiterListener(this, connections, config::get), PacketListenerPriority.LOWEST));
+        packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
+                new PacketCaptureListener(connections, config::get), PacketListenerPriority.MONITOR));
 
         AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
@@ -69,10 +77,10 @@ public final class AntiCheatPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         // PacketEvents outlives this plugin: stop capturing before the data goes away.
-        if (packetListener != null) {
-            PacketEvents.getAPI().getEventManager().unregisterListener(packetListener);
-            packetListener = null;
+        for (PacketListenerCommon listener : packetListeners) {
+            PacketEvents.getAPI().getEventManager().unregisterListener(listener);
         }
+        packetListeners.clear();
         if (violationHandler != null) {
             violationHandler.shutdown();
         }

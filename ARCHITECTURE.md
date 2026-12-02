@@ -3,61 +3,56 @@
 ## Rules (do not break these)
 
 1. **Checks never register Bukkit listeners or packet listeners.** Only classes in `listener/` do that.
-2. **There is one dispatch path:** listener, then update the shared tracker state *once*, then build an
-   immutable update object, then `PlayerData.handleX(update)`, then the checks that implement the matching
-   handler interface.
-3. **Checks never receive Bukkit `Event` objects or packets.** They receive the plugin's own update records
-   (`MoveUpdate`, `AttackUpdate`, ...), so the input source can change (it moved from Bukkit events to packets)
-   without touching any check.
-4. **Every player gets their own instance of every check.** A check keeps its state in plain instance
-   fields. No `Map<UUID, ...>` inside checks.
-5. **A check only detects and calls `flag(debug)`.** It never kicks, bans, broadcasts or runs commands.
-   That is all `ViolationHandler`'s job.
+2. **There is one dispatch path:** packet captured, then processed in network order on the main thread: the
+   framework updates the shared state *once* (trackers and client view), builds immutable update records, then
+   `PlayerData.handleX(update)` calls the checks that implement the matching handler interface.
+3. **Checks never receive Bukkit `Event` objects or PacketEvents wrappers.** They receive the plugin's own records
+   (`ClientPacket`, `ServerPacket`, `MoveUpdate`, `RotationUpdate`, `AttackUpdate`, ...), so the input source can
+   change without touching any check.
+4. **Every player gets their own instance of every check.** A check keeps its state in plain instance fields.
+   No `Map<UUID, ...>` inside checks.
+5. **A check only detects, then calls `flag(debug)` and optionally `setback(reason)`.** It never kicks, bans,
+   teleports, broadcasts or runs commands itself. That is the job of `ViolationHandler` and the dispatcher.
 6. **Exemptions are handled centrally** in `PlayerData` / `ExemptionManager`, never duplicated across checks.
-7. **Thread safety:** trackers and checks run on the main thread only. Packet listeners run on Netty threads
-   and only copy packet values into the player's `PacketInbox`; they never read the world, the player or
-   `PlayerData` beyond the inbox. Check logic must be pure computation on the plugin's own data. Any Bukkit API
-   call with side effects (kick, dispatch command, send message) is scheduled onto the main thread by
-   `ViolationHandler` (through `util/MainThread`).
-8. **Adding a new check means:** one new class annotated with `@CheckInfo`, implementing one or more handler
+7. **Thread safety:** checks, trackers and the client view run on the main thread only. Packet listeners run on
+   Netty threads and only touch the player's `PlayerConnection` (inbox, transaction sending, packet limiter);
+   they never read the world, the player or `PlayerData`. Any Bukkit API call with side effects (kick, dispatch
+   command, send message) is scheduled onto the main thread (through `util/MainThread`).
+8. **Judge the client against what it sees.** Server driven state goes through latency compensation
+   (`Compensated<T>`, `TransactionTracker`); checks read the client view, not the live server state.
+9. **Adding a new check means:** one new class annotated with `@CheckInfo`, implementing one or more handler
    interfaces, plus one line in `CheckRegistry`. Nothing else should need to change.
 
 ## Dispatch flow
 
 ```
-Netty thread                                     Main thread, start of every tick
-────────────                                     ────────────────────────────────
-PacketCaptureListener (PacketEvents, MONITOR)    PacketInputDispatcher.tick()
-  │ move with position, attack,                    │ drains each PacketInbox in arrival order
-  │ teleport sent, teleport confirm                ├─ TeleportSent / TeleportConfirm ──► TeleportTracker,
-  ▼                                                │    resync the movement baseline on confirm
-PacketInput (record) ──► PlayerData.inbox() ──────►├─ Move ──► dropped while a teleport is pending,
-                         (bounded, any thread)     │           sets the baseline after a resync, else ▼
-                                                   └─ Attack ──► CombatListener (see below)
+Netty thread (per player)                       Main thread, start of every tick
+─────────────────────────                       ────────────────────────────────
+PacketLimiterListener (LOWEST)                  PacketInputDispatcher.tick()
+  │ cancels and kicks floods                      │ drains each inbox in network order
+PacketCaptureListener (MONITOR)                   │
+  │ every play packet, both directions            ├─ ClientPacket
+  │ decoded into a record                         │    1. ClientPacketHandler checks  (state before the packet)
+  │ + a transaction after packets that            │    2. ClientStateProcessor.applyClient   (client view)
+  │   change what the client may do               │    3. derived updates:
+  ▼                                               │         Flying ─► RotationUpdate ─► RotationHandler
+PacketInput ─► PlayerConnection.inbox() ─────────►│                   MoveUpdate     ─► MovementHandler
+               (bounded, stamped with nanoTime)   │         TickEnd ─► ClientTickUpdate ─► ClientTickHandler
+                                                  │         Attack  ─► AttackUpdate   ─► CombatHandler
+                                                  │         Pong    ─► TransactionTracker runs confirmed tasks
+                                                  │                    ─► TransactionUpdate ─► TransactionHandler
+                                                  │    4. setback asked for by a check, if any
+                                                  │
+                                                  └─ ServerPacket
+                                                       1. Transaction / Teleport ─► TransactionTracker, TeleportTracker
+                                                       2. ClientStateProcessor.applyServer  (latency compensated)
+                                                       3. ServerPacketHandler checks
 
-MovementListener.handleMove
-                      │ exemptions().refresh(player)            (live states: game mode, flight, elytra, ...)
-                      │ movement().process(to, onGround, tick)  (tracker updated once, world scanned once)
-                      ▼
-                    MoveUpdate (immutable record)
-                      │
-                      ▼
-                    PlayerData.handleMove(update) ──► each active MovementHandler check (own try/catch)
-                      │
-                      ▼
-                    exemptions().consumeMove()          (ends move limited exemptions, such as teleports)
-
-VehicleMoveEvent ──► MovementListener ──► movement().processVehicleMove(...)   (riders send no position)
-
-CombatListener.handleAttack            (entity id resolved on the main thread, packet only entities skipped)
-                      │ combat().process(target, receivedAt, tick)
-                      ▼
-                    AttackUpdate ──► PlayerData.handleAttack(update) ──► each CombatHandler check
-
+ServerTickEndEvent ──► one transaction per player (TransactionListener)
+Velocity confirmed by a transaction ──► VelocityUpdate ──► VelocityHandler
 Scheduler, every tick ──► PacketInputDispatcher.tick(), then
-                          PlayerDataManager.tick() ──► refresh exemptions, PlayerData.handleTick()
-Scheduler, every 20 ticks ──► PlayerDataManager.secondTick() ──► permission cache, debug session permission,
-                                                                  VL decay, saved VL pruning
+                          PlayerDataManager.tick() ──► refresh exemptions, TickHandler checks
+Scheduler, every 20 ticks ──► permissions, VL decay, saved VL pruning, transaction timeout kicks
 
 Check.flag(debug)
   │ ignored if disabled, exempt for the check's category, or bypass
@@ -72,29 +67,113 @@ Punishments always run on a later tick: a kick fires `PlayerQuitEvent` at once, 
 data while their checks are still running. Once a player quits, their `PlayerData` is marked removed: dispatch
 stops and later flags are discarded.
 
+## Latency compensation
+
+The client applies a server packet one network trip after the server sent it. Reading the live server state
+(Bukkit) for a check is therefore wrong by up to a round trip, which is where most false positives of naive
+anticheats come from.
+
+The framework sends **transactions**: ping packets with negative ids, which the client answers (pong) only after
+processing everything sent before them. One goes out at the end of every server tick (`TransactionListener`), and
+one right after every packet that changes what the client may do (`PacketCaptureListener.needsTransaction`:
+teleports, velocity, abilities, game mode, health, effects, attributes, metadata, passengers, windows).
+
+Because client and server packets share one queue per player, the main thread sees them in network order. A server
+packet sent between transactions `N` and `N + 1` is:
+
+- certainly not applied before the client answers `N`;
+- possibly applied between the answers to `N` and `N + 1`;
+- certainly applied once the client answers `N + 1`.
+
+`TransactionTracker` numbers the transactions and runs tasks when they are answered:
+
+| API                                          | Meaning                                                                |
+|----------------------------------------------|------------------------------------------------------------------------|
+| `latency().afterConfirmed(task)`             | run once the client certainly processed everything sent so far         |
+| `latency().whenPossiblyReceived(task)`       | run once the client may have processed it                              |
+| `latency().compensated(initial)`             | a new `Compensated<T>` value                                           |
+| `latency().pingMillis()` / `averagePing...`  | round trip time measured with transactions (harder to fake)            |
+| `latency().pending()`, `oldestPendingNanos`  | unanswered transactions, for timeout and "blink" checks                |
+
+`Compensated<T>` holds a value through that window: `confirmed()`, `possible()`, `latest()`, plus
+`allMatch` / `anyMatch`. A check that must never false flag flags only when **every** value the client may have
+forbids the action. Changes the client makes itself (flight toggle, held slot, closing a window) use `setNow`.
+
+## The client view
+
+Everything below is updated only by `ClientStateProcessor`, from packets, with latency compensation. Checks read it
+through `PlayerData` or the shortcuts on `Check`.
+
+| Accessor        | Class             | Contents                                                                              |
+|-----------------|-------------------|---------------------------------------------------------------------------------------|
+| `self()`        | `ClientPlayer`    | game mode, abilities, flying, health and food, effects, attributes, vehicle, camera, flags, pose, world border, cooldowns, pending velocities, input, sprint, sneak, glide, item use, position and rotation, settings, brand |
+| `entities()`    | `ClientEntities`  | every entity the client knows, `TrackedEntity` with compensated positions, interpolation and riding aware `possibleBox` |
+| `world()`       | `ClientWorld`     | a copy of the chunks and block changes sent; `possibleBlockData` around a change; falls back to the server world for untracked chunks |
+| `inventory()`   | `ClientInventory` | held slot, open window, player inventory content as last sent by the server           |
+
+Known limits, accepted on purpose:
+
+- Inventory clicks are predicted by the client and only carry item hashes since 1.21.5: the inventory content is the
+  server's view as received by the client, not the client's own prediction of its clicks.
+- Blocks the client changes itself (breaking, placing) appear once the server's block update is confirmed.
+- Entity sizes come from the server entity; entities that only exist in packets get a generous default size.
+- There is no movement simulation (prediction engine). Movement checks reason on deltas and the client view.
+
+## Packet pipeline
+
+- **Connection.** `ConnectionManager` creates a `PlayerConnection` on the first play packet of a channel, before
+  the player joins, so login packets (join game, abilities, first chunks, inventory) are not missed. `PlayerData`
+  takes it over on join. A connection belongs to one PacketEvents `User`, so a late packet of an old channel never
+  reaches a new session.
+- **Capture, Netty thread.** `PacketCaptureListener` decodes the packets the framework uses into `ClientPacket` /
+  `ServerPacket` records and records every other one as `Other(typeName)`. Wrappers never leave it, because they are
+  tied to the packet buffer. Cancelled packets are skipped, since they never crossed the network. Chunks are
+  decoded only when `framework.client-world` is on.
+- **Limiter.** `PacketLimiterListener` runs first (`LOWEST`), counts packets per second and, over the limit,
+  cancels them and kicks the player once.
+- **Handoff.** The inbox is bounded (131072 inputs). On overflow it drops every input until the main thread
+  recovers, so the queue never has a hole in the middle. The dispatcher then resets the teleport state, the movement
+  baseline and the client view, treats every transaction as answered, and exempts the next moves
+  (`ExemptType.RESYNC`).
+- **Processing, main thread.** `PacketInputDispatcher` drains each inbox at the start of the tick, before
+  `PlayerDataManager.tick()`. A failure in tracker or listener code is logged and the baseline is reset; checks are
+  still isolated by `PlayerData`.
+- **Teleports.** `TeleportTracker` mirrors the server: after a position packet, movement is dropped until the client
+  confirms the latest teleport id (raw packet handlers still see it). The confirm resyncs the baseline (26.3+
+  confirms carry the position), resets the rotation baseline and exempts the next few moves.
+- **Setbacks.** `Check.setback(reason)` asks for one; the dispatcher carries it out after the current packet,
+  teleporting to the last position that went through every movement check without a request
+  (`SetbackManager`). Skipped when `framework.setbacks` is off and for players with `/ac bypass`.
+
+To add a packet: one record in `ClientPacket` or `ServerPacket` and one decode branch in `PacketCaptureListener`.
+If it changes the client view, one case in `ClientStateProcessor`.
+
 ## Player lifecycle
 
-`PlayerDataManager.create` (join, or plugin enable for players already online) builds the data, applies the join
+`PlayerDataManager.create` (join, or plugin enable for players already online) attaches the connection, builds the
+data, seeds the client view from the server where packets were missed (brand, inventory), applies the join
 exemption and restores the VL saved when the player last left, minus the decay they would have had online.
 `remove` (quit) marks the data removed and saves the VL. Saved VL is forgotten once fully decayed, or after
 30 minutes.
 
 ## Packages
 
-| Package         | Contents                                                                     |
-|-----------------|------------------------------------------------------------------------------|
-| `check`         | `Check` base class, `@CheckInfo`, `CheckCategory`, `CheckRegistry`           |
-| `check.handler` | `MovementHandler`, `CombatHandler`, `TickHandler`                            |
-| `check.impl`    | the checks                                                                   |
-| `data`          | `PlayerData`, `PlayerDataManager`, `ExemptionManager`, `ExemptType`          |
-| `data.tracker`  | `MovementTracker`, `CombatTracker`, `TeleportTracker`: shared state          |
-| `update`        | immutable inputs of the checks (`MoveUpdate`, `AttackUpdate`, `Vec3`, `Box`) |
-| `network`       | `PacketInput` records and the per-player `PacketInbox` (Netty to main)       |
-| `listener`      | the only Bukkit and packet listeners, plus `PacketInputDispatcher`           |
-| `violation`     | `Violation`, `ViolationHandler`, `AlertManager`, `PunishmentManager`         |
-| `config`        | `PluginConfig`, `CheckConfig` records, `ConfigManager` (reload)              |
-| `command`       | `/ac`                                                                        |
-| `util`          | `MathUtil` (pure), `LocationUtil` (world queries, main thread), `MainThread` |
+| Package          | Contents                                                                                   |
+|------------------|--------------------------------------------------------------------------------------------|
+| `check`          | `Check` base class, `@CheckInfo`, `CheckCategory`, `CheckRegistry`                         |
+| `check.handler`  | one interface per kind of input checks can receive                                          |
+| `check.impl`     | the checks                                                                                 |
+| `client`         | the client view: `ClientPlayer`, `ClientEntities`, `ClientWorld`, `ClientInventory`, `ClientStateProcessor` |
+| `latency`        | `TransactionTracker`, `Compensated`                                                        |
+| `data`           | `PlayerData`, `PlayerDataManager`, `ExemptionManager`, `ExemptType`, `SetbackManager`      |
+| `data.tracker`   | `MovementTracker`, `RotationTracker`, `ClientTickTracker`, `CombatTracker`, `TeleportTracker` |
+| `update`         | immutable inputs of the checks (`MoveUpdate`, `RotationUpdate`, `AttackUpdate`, ...)        |
+| `network`        | `ClientPacket`, `ServerPacket`, `PacketInbox`, `PlayerConnection`, `ConnectionManager`     |
+| `listener`       | the only Bukkit and packet listeners, plus `PacketInputDispatcher`                         |
+| `violation`      | `Violation`, `ViolationHandler`, `AlertManager`, `PunishmentManager`                       |
+| `config`         | `PluginConfig`, `CheckConfig`, `FrameworkConfig` records, `ConfigManager` (reload)        |
+| `command`        | `/ac`                                                                                      |
+| `util`           | `MathUtil` (pure), `LocationUtil` (world queries, main thread), `MainThread`               |
 
 ## Exemptions
 
@@ -106,43 +185,14 @@ main thread before every move and every tick, and each keeps a short grace perio
   player exempt.
 - Velocity (`PlayerVelocityEvent`, and Paper's `EntityKnockbackEvent` for explosion and wind charge knockback,
   which sends no velocity event) exempts for an estimate of how long that velocity lasts: airtime plus ground
-  friction plus latency, between 250 ms and 3 s.
+  friction plus latency, between 250 ms and 3 s. Checks that want the exact moment use `VelocityHandler`.
 
 Each `CheckCategory` maps to a set of exemptions: movement and player checks honour all of them, combat checks
-only join, teleport, world change and game mode (otherwise every hit taken would exempt the attacker).
+only join, teleport, world change and game mode (otherwise every hit taken would exempt the attacker), packet
+checks none (a vanilla client never sends an invalid packet).
 
 ## Error isolation
 
 `PlayerData` calls each check in its own try/catch. A check that throws is logged once with its id and stack
-trace, then turned off for that player only. The others keep running.
-
-## Packet pipeline
-
-Movement and attacks come from packets through [PacketEvents](https://github.com/retrooper/packetevents),
-installed as its own plugin (`depend: [packetevents]`, not shaded). Teleports, velocity, game mode, world
-changes, vehicles, join and quit stay on Bukkit events.
-
-- **Capture, Netty thread.** `PacketCaptureListener` checks the packet type first, decodes only the packets it
-  needs and copies their values into a `PacketInput` record. Wrappers never leave it, because they are tied to
-  the packet buffer. Cancelled packets are skipped, since the server never sees them either.
-- **Handoff.** Each `PlayerData` owns a bounded `PacketInbox` (1024 inputs). On overflow the inbox drops every
-  input until the main thread recovers, so the queue never has a hole in the middle. The dispatcher then resets
-  the teleport state, drops the movement baseline and exempts the next moves (`ExemptType.RESYNC`).
-- **Processing, main thread.** `PacketInputDispatcher` drains each inbox at the start of the tick, before
-  `PlayerDataManager.tick()`. The server handles packets between ticks, so world and player state already
-  include them. A failure in tracker or listener code is logged and the baseline is reset; checks are still
-  isolated by `PlayerData`.
-- **Baseline.** Packets only carry the new position, so `MovementTracker` keeps the previous one. It has none
-  after joining, after a teleport confirm without a position (before 26.3), after riding (riders send no
-  position) or after lost packets. The next position then only becomes the baseline.
-- **Teleports.** `TeleportTracker` mirrors the server: after a position packet, moves are dropped until the
-  client confirms the latest teleport id. The confirm resyncs the baseline (26.3+ confirms carry the position)
-  and exempts the next few moves, counted from when the client actually arrived.
-- **Attacks.** Captured with their arrival time, so batch processing does not squash the delay between
-  attacks. The target id is resolved on the main thread. Ids of packet only entities (NPCs of other plugins)
-  and targets vanilla refuses (items, orbs, arrows, self) are skipped. The attacker eye comes from the last
-  position the client reported before the attack.
-
-To add a packet: one record in `PacketInput`, one decode branch in `PacketCaptureListener`, one case in
-`PacketInputDispatcher` (the `switch` over the sealed interface does not compile without it). Checks still only
-see update records: if a check needs more, add it to the record.
+trace, then turned off for that player only. The others keep running. Latency compensated tasks are isolated the
+same way by `TransactionTracker`.

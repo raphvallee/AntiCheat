@@ -1,9 +1,28 @@
 # AntiCheat
 
-A small, modular anticheat core for Paper 26.3 (Java 25). It ships three conservative reference checks (`SpeedA`,
-`FlyA`, `ReachA`) and a framework that makes adding more checks a one class job.
+A modular anticheat framework for Paper 26.3 (Java 25), built so that writing a check is the only thing left to do.
+The framework captures every packet in both directions, keeps a latency compensated copy of what each client sees,
+and hands checks plain update records. It ships a few conservative reference checks (`SpeedA`, `FlyA`,
+`ReachA`, `BadPacketsA`, `BadPacketsB`, `SprintA`, `TimerA`) to show each kind of handler.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the design rules every contribution must follow.
+What the framework gives every check, with no listener to write:
+
+- **Every packet**, client and server, as typed records in network order (`ClientPacketHandler`,
+  `ServerPacketHandler`), plus derived updates: moves, rotations with a mouse sensitivity estimate, attacks,
+  client ticks, applied velocity, transaction answers.
+- **Latency compensation** with transactions (ping / pong): a transaction after every tick and after every packet
+  that changes what the client may do. `Compensated<T>` values tell what the client has for sure, what it may
+  have, and what is on its way; `latency().afterConfirmed(...)` runs code once the client received something.
+- **The client view**: the player as their client sees them (game mode, abilities, health, effects, attributes,
+  vehicle, input, sprint, sneak, item use), every entity with compensated positions and interpolated hitboxes,
+  every block (a copy of the chunks sent), the inventory (held slot, open window, content).
+- **Setbacks**, a **packet limiter** (crash protection) and a **transaction timeout**.
+- Central exemptions, per check VL and buffers, alerts, punishments, logs and a live `/ac debug`.
+
+There is no movement simulation (prediction engine) on purpose: checks reason on the packets and the client view.
+
+See [docs/writing-checks.md](docs/writing-checks.md) to write a check, and [ARCHITECTURE.md](ARCHITECTURE.md) for
+the design rules every contribution must follow.
 
 ## Build
 
@@ -90,10 +109,24 @@ checks:
 A check without a section is enabled and never punishes. Check ids are not case sensitive, and thresholds must be
 1 or more.
 
+The `framework:` section configures what sits under the checks:
+
+```yaml
+framework:
+  client-world: true          # copy the chunks sent to each player (blocks as the client sees them)
+  setbacks: true              # let checks teleport cheaters back
+  packet-limit:
+    max-per-second: 1000      # drop extra packets and kick, 0 disables
+  transaction-timeout:
+    seconds: 60               # kick clients that stop answering transactions, 0 disables
+```
+
 ## How to add a new check
 
 1. Create one class under `check/impl/<category>/`, annotated with `@CheckInfo`, extending `Check` and
-   implementing one or more handler interfaces (`MovementHandler`, `CombatHandler`, `TickHandler`).
+   implementing one or more handler interfaces from `check/handler` (`ClientPacketHandler`,
+   `ServerPacketHandler`, `MovementHandler`, `RotationHandler`, `CombatHandler`, `ClientTickHandler`,
+   `VelocityHandler`, `TransactionHandler`, `TickHandler`).
 2. Add one line to `CheckRegistry.defaults()`.
 3. Optionally add a section to `config.yml` (punishments).
 

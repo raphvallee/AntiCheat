@@ -14,6 +14,7 @@ import java.util.*;
  * @param decayAmount          VL removed from every check at each decay
  * @param logToFile            whether violations are appended to {@code violations.log}
  * @param checks               per-check settings by check id
+ * @param framework            settings of the framework itself (client world, setbacks, packet limit, timeouts)
  */
 public record PluginConfig(
         String alertFormat,
@@ -21,7 +22,8 @@ public record PluginConfig(
         int decayIntervalSeconds,
         double decayAmount,
         boolean logToFile,
-        Map<String, CheckConfig> checks
+        Map<String, CheckConfig> checks,
+        FrameworkConfig framework
 ) {
 
     public static final String DEFAULT_ALERT_FORMAT = "&c[AC] &f%player% &7failed &c%check% &7(x%vl%) &8%debug%";
@@ -30,6 +32,16 @@ public record PluginConfig(
         Map<String, CheckConfig> lowerCase = new HashMap<>();
         checks.forEach((id, check) -> lowerCase.put(key(id), check));
         checks = Map.copyOf(lowerCase);
+        Objects.requireNonNull(framework, "framework");
+    }
+
+    /**
+     * With the default framework settings.
+     */
+    public PluginConfig(String alertFormat, long alertCooldownMs, int decayIntervalSeconds, double decayAmount,
+                        boolean logToFile, Map<String, CheckConfig> checks) {
+        this(alertFormat, alertCooldownMs, decayIntervalSeconds, decayAmount, logToFile, checks,
+                FrameworkConfig.DEFAULT);
     }
 
     /**
@@ -76,7 +88,20 @@ public record PluginConfig(
                 checks.put(key(checkId), loadCheck(checkId, section, warnings));
             }
         }
-        return new PluginConfig(format, cooldown, interval, amount, logToFile, checks);
+        return new PluginConfig(format, cooldown, interval, amount, logToFile, checks, loadFramework(root, warnings));
+    }
+
+    private static FrameworkConfig loadFramework(ConfigurationSection root, List<String> warnings) {
+        FrameworkConfig def = FrameworkConfig.DEFAULT;
+        return new FrameworkConfig(
+                bool(root, "framework.client-world", def.clientWorld(), warnings),
+                bool(root, "framework.setbacks", def.setbacks(), warnings),
+                Math.max(0, number(root, "framework.packet-limit.max-per-second", def.maxPacketsPerSecond(), warnings)
+                        .intValue()),
+                string(root, "framework.packet-limit.kick-message", def.packetLimitKickMessage(), warnings),
+                Math.max(0, number(root, "framework.transaction-timeout.seconds", def.transactionTimeoutSeconds(),
+                        warnings).intValue()),
+                string(root, "framework.transaction-timeout.kick-message", def.timeoutKickMessage(), warnings));
     }
 
     private static CheckConfig loadCheck(String checkId, ConfigurationSection section, List<String> warnings) {

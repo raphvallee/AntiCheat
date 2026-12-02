@@ -2,13 +2,19 @@ package me.raph.anticheat.data;
 
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckRegistry;
+import me.raph.anticheat.config.FrameworkConfig;
 import me.raph.anticheat.config.PluginConfig;
+import me.raph.anticheat.network.ConnectionManager;
+import me.raph.anticheat.network.PlayerConnection;
 import me.raph.anticheat.violation.Violation;
+import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
@@ -33,21 +39,28 @@ public final class PlayerDataManager {
     private final Consumer<Violation> violationSink;
     private final CheckRegistry registry;
     private final LongSupplier clock;
+    private final ConnectionManager connections;
 
     private int secondsSinceDecay;
 
     public PlayerDataManager(Plugin plugin, Supplier<PluginConfig> config,
-                             Consumer<Violation> violationSink, CheckRegistry registry) {
-        this(plugin, config, violationSink, registry, System::currentTimeMillis);
+                             Consumer<Violation> violationSink, CheckRegistry registry, ConnectionManager connections) {
+        this(plugin, config, violationSink, registry, System::currentTimeMillis, connections);
     }
 
     PlayerDataManager(Plugin plugin, Supplier<PluginConfig> config,
                       Consumer<Violation> violationSink, CheckRegistry registry, LongSupplier clock) {
+        this(plugin, config, violationSink, registry, clock, new ConnectionManager());
+    }
+
+    PlayerDataManager(Plugin plugin, Supplier<PluginConfig> config, Consumer<Violation> violationSink,
+                      CheckRegistry registry, LongSupplier clock, ConnectionManager connections) {
         this.plugin = plugin;
         this.config = config;
         this.violationSink = violationSink;
         this.registry = registry;
         this.clock = clock;
+        this.connections = connections;
     }
 
     static double offlineDecay(long elapsedMs, PluginConfig config) {
@@ -59,7 +72,10 @@ public final class PlayerDataManager {
      * Creates (or replaces) the data of {@code player}. Main thread only.
      */
     public PlayerData create(Player player) {
-        PlayerData data = new PlayerData(player, plugin, config, violationSink, registry);
+        PlayerConnection connection = connections.attach(player);
+        connection.setEntityId(player.getEntityId());
+        PlayerData data = new PlayerData(player, plugin, config, violationSink, registry, connection);
+        data.clientState().initialize(player);
         data.refreshPermissions();
         data.exemptions().refresh(player);
         data.exemptions().exempt(ExemptType.JOIN, JOIN_EXEMPT_MS);
@@ -80,6 +96,7 @@ public final class PlayerDataManager {
         PlayerData data = players.remove(player.getUniqueId());
         if (data != null) {
             data.markRemoved();
+            connections.remove(data.uuid(), data.connection());
             Map<String, Double> vl = data.vlSnapshot();
             if (!vl.isEmpty()) {
                 savedVl.put(data.uuid(), new SavedVl(Map.copyOf(vl), clock.getAsLong()));
@@ -150,6 +167,7 @@ public final class PlayerDataManager {
         }
         players.clear();
         savedVl.clear();
+        connections.clear();
     }
 
     /**
@@ -171,13 +189,39 @@ public final class PlayerDataManager {
         if (decay) {
             secondsSinceDecay = 0;
         }
+        List<PlayerData> timedOut = new ArrayList<>();
+        long now = System.nanoTime();
+        long timeout = current.framework().transactionTimeoutSeconds() * 1_000_000_000L;
         for (PlayerData data : players.values()) {
             data.refreshPermissions();
             if (decay) {
                 data.decay(current.decayAmount());
             }
+            if (timeout > 0L && data.latency().oldestPendingNanos(now) > timeout) {
+                timedOut.add(data);
+            }
         }
         pruneSavedVl(current);
+        // Kicked after the loop: the quit event removes data from the map being iterated.
+        FrameworkConfig framework = current.framework();
+        for (PlayerData data : timedOut) {
+            plugin.getSLF4JLogger().warn("Kicking {}: no answer to a transaction for {} seconds", data.name(),
+                    framework.transactionTimeoutSeconds());
+            data.player().kick(Component.text(framework.timeoutKickMessage()));
+        }
+    }
+
+    /**
+     * Sends the end of tick transaction to every player. Main thread, at the end of every server tick.
+     */
+    public void sendTransactions() {
+        for (PlayerData data : players.values()) {
+            data.latency().send();
+        }
+    }
+
+    public ConnectionManager connections() {
+        return connections;
     }
 
     void pruneSavedVl(PluginConfig current) {
