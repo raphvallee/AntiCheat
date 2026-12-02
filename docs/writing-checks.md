@@ -43,6 +43,7 @@ Then one line in `CheckRegistry.defaults()`: `entry(ExampleA.class, ExampleA::ne
 | `VelocityHandler`     | when the client certainly applied knockback                    | anti knockback                          |
 | `TransactionHandler`  | every transaction answer                                       | ping spoof, blink                       |
 | `TickHandler`         | every server tick                                              | timeouts, decaying state                |
+| `PredictionHandler`   | every movement tick simulated by Grim (`PredictionUpdate`), only with the Grim bridge | simulation offset checks |
 
 A check may implement several. With `ClientPacketHandler`, pick packets with pattern matching:
 
@@ -127,8 +128,30 @@ so lag spikes do not flag.
 
 **Transaction check**: see `BadPacketsB`. A vanilla client answers every transaction in order.
 
+**Simulation check** (needs GrimAC): see `SimulationA`. Implement `PredictionHandler`; `update.offset()` is how far
+the movement is from anything Grim's simulation found possible. Accumulate offsets above a small threshold and
+let clean ticks decay them, a legit client still has rare tiny offsets.
+
 **Anti knockback**: implement `VelocityHandler` and `MovementHandler`. When `handleVelocity` runs, the client
 applied the velocity: its next moves must show it (`update.velocity()` against `MoveUpdate` deltas).
+
+## With Grim installed
+
+The framework has no prediction engine. When the GrimAC plugin is installed, the optional bridge
+(`integration/grim`) passes Grim's simulation result for every movement tick to `PredictionHandler` checks.
+
+- `data().hasPrediction()` is `true` while the bridge runs and `framework.grim.enabled` is on. A check that can work
+  either way picks its logic with it; a `PredictionHandler` check simply receives nothing without Grim.
+- A `PredictionUpdate` arrives **before** the `MoveUpdate` of the same packet (Grim reads the packet before the
+  framework captures it), and Grim may simulate ticks without a movement packet: do not pair them one to one.
+- Only one plugin should set players back. Call `setback` from a `PredictionHandler` check only when
+  `framework.grim.cancel-grim-predictions` is on, which hands Grim's setbacks over to this plugin (like
+  `SimulationA`).
+- Grim's own flags can be shown in alerts and logs as `Grim:<check>` (`framework.grim.mirror-flags`). They are never
+  punished here.
+
+The bridge only uses GrimAPI (MIT). Never import anything from Grim outside `integration/grim`, and never Grim's
+internals (GPL, and they change without notice).
 
 ## Do not
 

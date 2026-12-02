@@ -3,7 +3,7 @@
 A modular anticheat framework for Paper 26.3 (Java 25), built so that writing a check is the only thing left to do.
 The framework captures every packet in both directions, keeps a latency compensated copy of what each client sees,
 and hands checks plain update records. It ships a few conservative reference checks (`SpeedA`, `FlyA`,
-`ReachA`, `BadPacketsA`, `BadPacketsB`, `SprintA`, `TimerA`) to show each kind of handler.
+`ReachA`, `BadPacketsA`, `BadPacketsB`, `SprintA`, `TimerA`, `SimulationA`) to show each kind of handler.
 
 What the framework gives every check, with no listener to write:
 
@@ -20,6 +20,8 @@ What the framework gives every check, with no listener to write:
 - Central exemptions, per check VL and buffers, alerts, punishments, logs and a live `/ac debug`.
 
 There is no movement simulation (prediction engine) on purpose: checks reason on the packets and the client view.
+With [Grim](https://github.com/GrimAnticheat/Grim) installed, an optional bridge passes Grim's simulation offsets to
+checks (see [Grim](#grim-optional)).
 
 See [docs/writing-checks.md](docs/writing-checks.md) to write a check, and [ARCHITECTURE.md](ARCHITECTURE.md) for
 the design rules every contribution must follow.
@@ -36,7 +38,7 @@ The plugin jar is written to `build/libs/AntiCheat-<version>.jar`. The build als
 Requirements: nothing to install. Gradle downloads a Java 25 toolchain if none is found.
 
 On a server, the plugin needs [PacketEvents](https://modrinth.com/plugin/packetevents) 2.14.0 or newer
-installed as a plugin (it is not shaded).
+installed as a plugin (it is not shaded). GrimAC is optional (see [Grim](#grim-optional)).
 
 ## Run a test server
 
@@ -121,12 +123,34 @@ framework:
     seconds: 60               # kick clients that stop answering transactions, 0 disables
 ```
 
+## Grim (optional)
+
+When the GrimAC plugin is installed (soft dependency), the plugin reads Grim's movement simulation and flags through
+Grim's public API ([GrimAPI](https://github.com/GrimAnticheat/GrimAPI), MIT licensed, compile only, not shaded).
+It never uses Grim's internals (Grim is GPL licensed). Without GrimAC nothing changes and no GrimAPI class is
+loaded.
+
+- `PredictionHandler` checks (`SimulationA`) receive Grim's offset for every simulated movement tick.
+- Only one plugin should set players back. Grim keeps its flags and setbacks by default.
+
+```yaml
+framework:
+  grim:
+    enabled: true                    # read Grim's simulation and flags
+    mirror-flags: false              # show Grim's flags in these alerts and logs as Grim:<check> (never punished here)
+    cancel-grim-flags: false         # cancel every Grim flag: this plugin decides
+    cancel-grim-predictions: false   # cancel Grim's Simulation flags and setbacks: SimulationA sets back instead
+```
+
+The framework's transactions use ping ids below -32768, out of the range Grim uses (0 to -32767), so both
+plugins can run their own transactions side by side.
+
 ## How to add a new check
 
 1. Create one class under `check/impl/<category>/`, annotated with `@CheckInfo`, extending `Check` and
    implementing one or more handler interfaces from `check/handler` (`ClientPacketHandler`,
    `ServerPacketHandler`, `MovementHandler`, `RotationHandler`, `CombatHandler`, `ClientTickHandler`,
-   `VelocityHandler`, `TransactionHandler`, `TickHandler`).
+   `VelocityHandler`, `TransactionHandler`, `TickHandler`, `PredictionHandler`).
 2. Add one line to `CheckRegistry.defaults()`.
 3. Optionally add a section to `config.yml` (punishments).
 

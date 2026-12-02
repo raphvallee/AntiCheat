@@ -6,12 +6,16 @@ import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.data.tracker.MovementTracker;
 import me.raph.anticheat.latency.TransactionTracker;
+import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.network.ClientPacket;
+import me.raph.anticheat.network.IntegrationInput;
 import me.raph.anticheat.network.PacketInbox;
 import me.raph.anticheat.network.PacketInput;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.update.PredictionUpdate;
 import me.raph.anticheat.update.TransactionUpdate;
 import me.raph.anticheat.update.Vec3;
+import me.raph.anticheat.violation.Violation;
 import org.slf4j.Logger;
 
 import java.util.function.Supplier;
@@ -30,6 +34,10 @@ import java.util.function.Supplier;
  * </ol>
  * For a server packet: the client view schedules it (latency compensated), then it goes to every
  * {@code ServerPacketHandler}.
+ *
+ * <p>An {@link IntegrationInput} comes from another plugin (the Grim bridge): a simulated movement tick goes to every
+ * {@code PredictionHandler}, a mirrored flag to the violation pipeline. Grim handles a packet before this framework
+ * captures it, so what it reports about a packet is queued just before that packet.
  *
  * <p>Runs at the start of the tick, before {@link PlayerDataManager#tick()}. The server handles packets between
  * ticks, so by then the world and player state read while building updates already include these packets.
@@ -93,6 +101,7 @@ public final class PacketInputDispatcher {
         switch (input) {
             case ClientPacket packet -> client(data, packet, nanoTime);
             case ServerPacket packet -> server(data, packet, nanoTime);
+            case IntegrationInput integration -> integration(data, integration, nanoTime);
         }
     }
 
@@ -175,6 +184,26 @@ public final class PacketInputDispatcher {
         }
         data.clientState().applyServer(packet);
         data.handleServerPacket(packet, nanoTime);
+    }
+
+    // ---------------------------------------------------------------- other plugins
+
+    private void integration(PlayerData data, IntegrationInput input, long nanoTime) {
+        switch (input) {
+            case IntegrationInput.Prediction prediction ->
+                    data.handlePrediction(new PredictionUpdate(prediction.source(), prediction.offset(), nanoTime));
+            case IntegrationInput.ExternalFlag flag -> data.reportViolation(externalViolation(data, flag));
+        }
+    }
+
+    /**
+     * A flag of another anticheat, reported through this plugin's alerts and log. Experimental, so it is never
+     * punished here: the other plugin punishes, or not, by its own config. The VL is the other plugin's.
+     */
+    static Violation externalViolation(PlayerData data, IntegrationInput.ExternalFlag flag) {
+        return new Violation(data.uuid(), data.name(), flag.source() + ":" + flag.checkName(),
+                CheckCategory.EXTERNAL, true, Math.max(0.0, flag.vl() - 1.0), flag.vl(), flag.verbose(),
+                System.currentTimeMillis());
     }
 
     // ---------------------------------------------------------------- setbacks and recovery

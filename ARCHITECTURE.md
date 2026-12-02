@@ -30,6 +30,8 @@ Netty thread (per player)                       Main thread, start of every tick
 ─────────────────────────                       ────────────────────────────────
 PacketLimiterListener (LOWEST)                  PacketInputDispatcher.tick()
   │ cancels and kicks floods                      │ drains each inbox in network order
+GrimBridge (optional, Grim's listeners)          │
+  │ prediction offsets and flags, as records      │
 PacketCaptureListener (MONITOR)                   │
   │ every play packet, both directions            ├─ ClientPacket
   │ decoded into a record                         │    1. ClientPacketHandler checks  (state before the packet)
@@ -43,10 +45,14 @@ PacketInput ─► PlayerConnection.inbox() ─────────►│   
                                                   │                    ─► TransactionUpdate ─► TransactionHandler
                                                   │    4. setback asked for by a check, if any
                                                   │
-                                                  └─ ServerPacket
-                                                       1. Transaction / Teleport ─► TransactionTracker, TeleportTracker
-                                                       2. ClientStateProcessor.applyServer  (latency compensated)
-                                                       3. ServerPacketHandler checks
+                                                  ├─ ServerPacket
+                                                  │    1. Transaction / Teleport ─► TransactionTracker, TeleportTracker
+                                                  │    2. ClientStateProcessor.applyServer  (latency compensated)
+                                                  │    3. ServerPacketHandler checks
+                                                  │
+                                                  └─ IntegrationInput (Grim bridge only)
+                                                       Prediction   ─► PredictionUpdate ─► PredictionHandler
+                                                       ExternalFlag ─► Violation "Grim:<check>" (alerts and log only)
 
 ServerTickEndEvent ──► one transaction per player (TransactionListener)
 Velocity confirmed by a transaction ──► VelocityUpdate ──► VelocityHandler
@@ -122,6 +128,8 @@ Known limits, accepted on purpose:
 - Blocks the client changes itself (breaking, placing) appear once the server's block update is confirmed.
 - Entity sizes come from the server entity; entities that only exist in packets get a generous default size.
 - There is no movement simulation (prediction engine). Movement checks reason on deltas and the client view.
+  With GrimAC installed, the optional bridge passes Grim's simulation offsets to `PredictionHandler` checks
+  (see [Grim bridge](#grim-bridge)).
 
 ## Packet pipeline
 
@@ -152,6 +160,35 @@ Known limits, accepted on purpose:
 To add a packet: one record in `ClientPacket` or `ServerPacket` and one decode branch in `PacketCaptureListener`.
 If it changes the client view, one case in `ClientStateProcessor`.
 
+## Grim bridge
+
+Optional. When the GrimAC plugin is installed (soft dependency, so it enables first), `GrimIntegration` starts
+`GrimBridge`, which subscribes to two events of Grim's public API, GrimAPI (`ac.grim.grimac:GrimAPI`, MIT
+licensed, `compileOnly`, never shaded). Grim itself is GPL licensed: the bridge never touches Grim's internals,
+only the API, which also keeps it working across Grim updates.
+
+- **Loading.** Only `GrimBridge` names GrimAPI types, and it is only touched after
+  `getPluginManager().getPlugin("GrimAC")` returned an enabled plugin. Without Grim no GrimAPI class is ever
+  loaded. An incompatible Grim (a `LinkageError`) is logged and the plugin runs without the bridge.
+- **Threads and order.** Grim calls its events on the player's Netty thread, while it handles a packet. The bridge
+  follows rule 7: it copies the values into an `IntegrationInput` record and offers it to the player's inbox, like
+  the capture listener. Grim handles a packet before the capture listener (`MONITOR`) sees it, so what Grim reports
+  about a movement packet is queued just **before** that packet: when `PredictionHandler` runs, the client view
+  and the movement tracker still hold the previous move.
+- **`CompletePredictionEvent`** (one per simulated movement tick) becomes a `PredictionUpdate` with the offset,
+  dispatched by `PlayerData.handlePrediction` to every `PredictionHandler` (each in its own try/catch).
+  `PlayerData.hasPrediction()` tells checks whether the bridge is active and `framework.grim.enabled` is on, so
+  they can fall back to delta based logic.
+- **`FlagEvent`** is mirrored into the violation pipeline as `Grim:<check>` (category `EXTERNAL`, experimental, so
+  alerts and log only, never punished here) when `framework.grim.mirror-flags` is on.
+- **Setbacks.** Only one plugin should set players back, or both fight over the same move. Grim keeps its flags
+  and setbacks by default. `framework.grim.cancel-grim-predictions` cancels `CompletePredictionEvent`, so Grim
+  neither flags Simulation nor sets back, and this plugin's checks own it (`SimulationA` sets back only then).
+  `framework.grim.cancel-grim-flags` cancels every Grim flag (alerts and punishments). Both are off by default.
+- **Transactions.** Grim sends its own pings (ids `0` to `-32767`) and cancels their answers. The framework's ids
+  stay below `-32768`, and only pings a connection sent itself are tracked (see
+  [Latency compensation](#latency-compensation)), so neither plugin mistakes the other's pings for its own.
+
 ## Player lifecycle
 
 `PlayerDataManager.create` (join, or plugin enable for players already online) attaches the connection, builds the
@@ -172,7 +209,8 @@ exemption and restores the VL saved when the player last left, minus the decay t
 | `data`           | `PlayerData`, `PlayerDataManager`, `ExemptionManager`, `ExemptType`, `SetbackManager`      |
 | `data.tracker`   | `MovementTracker`, `RotationTracker`, `ClientTickTracker`, `CombatTracker`, `TeleportTracker` |
 | `update`         | immutable inputs of the checks (`MoveUpdate`, `RotationUpdate`, `AttackUpdate`, ...)        |
-| `network`        | `ClientPacket`, `ServerPacket`, `PacketInbox`, `PlayerConnection`, `ConnectionManager`     |
+| `network`        | `ClientPacket`, `ServerPacket`, `IntegrationInput`, `PacketInbox`, `PlayerConnection`, `ConnectionManager` |
+| `integration.grim` | optional Grim bridge: `GrimIntegration` (safe without Grim), `GrimBridge` (GrimAPI)      |
 | `listener`       | the only Bukkit and packet listeners, plus `PacketInputDispatcher`                         |
 | `violation`      | `Violation`, `ViolationHandler`, `AlertManager`, `PunishmentManager`                       |
 | `config`         | `PluginConfig`, `CheckConfig`, `FrameworkConfig` records, `ConfigManager` (reload)        |

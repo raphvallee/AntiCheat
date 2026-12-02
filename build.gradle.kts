@@ -10,11 +10,18 @@ repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://repo.codemc.io/repository/maven-releases/")
+    // GrimAPI for the optional Grim bridge (integration/grim). Grim publishes its releases to this repository.
+    exclusiveContent {
+        forRepository { maven("https://repo.grim.ac/snapshots") }
+        filter { includeGroup("ac.grim.grimac") }
+    }
 }
 
 dependencies {
     compileOnly(libs.paper.api)
     compileOnly(libs.packetevents.spigot)
+    // Optional: only loaded when the GrimAC plugin is installed (integration/grim/GrimIntegration).
+    compileOnly(libs.grim.api)
 
     // The Paper API is needed at test runtime too, because tests build PlayerData around a proxied Player.
     testImplementation(libs.paper.api)
@@ -34,6 +41,8 @@ bukkitPluginYaml {
 
     // Packet capture (listener/PacketCaptureListener). Installed as its own plugin, not shaded.
     depend.add("packetevents")
+    // Optional Grim bridge (integration/grim): load after GrimAC when it is installed, run fine without it.
+    softDepend.add("GrimAC")
 
     permissions {
         register("anticheat.alerts") {

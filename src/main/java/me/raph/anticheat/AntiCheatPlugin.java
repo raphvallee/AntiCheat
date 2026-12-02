@@ -8,6 +8,7 @@ import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.data.PlayerDataManager;
+import me.raph.anticheat.integration.grim.GrimIntegration;
 import me.raph.anticheat.listener.*;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.violation.AlertManager;
@@ -28,6 +29,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
     private PlayerDataManager dataManager;
     private ViolationHandler violationHandler;
+    private @Nullable GrimIntegration grim;
     private final List<PacketListenerCommon> packetListeners = new ArrayList<>();
 
     @Override
@@ -57,6 +59,11 @@ public final class AntiCheatPlugin extends JavaPlugin {
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
                 new PacketCaptureListener(connections, config::get), PacketListenerPriority.MONITOR));
 
+        // Optional: GrimAC is a soft dependency, so it is enabled by now when installed. Without it, nothing of
+        // GrimAPI is ever loaded.
+        grim = GrimIntegration.start(this, connections, config::get);
+        dataManager.setPredictionAvailable(grim != null);
+
         AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
                 event -> event.registrar().register(command.build(), "AntiCheat management command"));
@@ -81,6 +88,10 @@ public final class AntiCheatPlugin extends JavaPlugin {
             PacketEvents.getAPI().getEventManager().unregisterListener(listener);
         }
         packetListeners.clear();
+        if (grim != null) {
+            grim.stop();
+            grim = null;
+        }
         if (violationHandler != null) {
             violationHandler.shutdown();
         }

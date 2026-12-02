@@ -41,6 +41,10 @@ checks:
   # Experimental: alerts only, never punishes.
   TimerA:
     enabled: true
+  # Experimental. Only runs when GrimAC is installed (see framework.grim): flags movement Grim's simulation
+  # could not explain.
+  SimulationA:
+    enabled: true
 
 # The framework under the checks.
 framework:
@@ -59,6 +63,20 @@ framework:
     # client stops answering to hide what it does. 0 disables.
     seconds: 60
     kick-message: "Timed out"
+  # Optional bridge to Grim (GrimAC plugin), through its public API. Without GrimAC this section does nothing.
+  grim:
+    # Read Grim's movement simulation (one offset per movement tick, for checks like SimulationA) and its flags.
+    enabled: true
+    # Also show Grim's flags in these alerts and violations.log, as "Grim:<check>" with Grim's VL. Never
+    # punished by this plugin: Grim punishes by its own config.
+    mirror-flags: false
+    # Cancel every Grim flag, so Grim neither alerts nor punishes and this plugin decides. Turn mirror-flags on
+    # too to keep seeing them.
+    cancel-grim-flags: false
+    # Cancel Grim's handling of every simulated movement: no Grim Simulation flag and no Grim setback. Only one
+    # plugin should set players back, so only turn this on when this plugin's checks (SimulationA) own movement
+    # setbacks. SimulationA sets back only while this is on (and setbacks is on).
+    cancel-grim-predictions: false
 
 logging:
   # Append every violation to plugins/AntiCheat/violations.log

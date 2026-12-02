@@ -2,6 +2,7 @@ package me.raph.anticheat.check;
 
 import me.raph.anticheat.check.impl.combat.ReachA;
 import me.raph.anticheat.check.impl.movement.FlyA;
+import me.raph.anticheat.check.impl.movement.SimulationA;
 import me.raph.anticheat.check.impl.movement.SpeedA;
 import me.raph.anticheat.check.impl.packet.BadPacketsA;
 import me.raph.anticheat.check.impl.packet.BadPacketsB;
@@ -41,6 +42,7 @@ public final class CheckRegistry {
         return new CheckRegistry(List.of(
                 entry(SpeedA.class, SpeedA::new),
                 entry(FlyA.class, FlyA::new),
+                entry(SimulationA.class, SimulationA::new),
                 entry(ReachA.class, ReachA::new),
                 entry(BadPacketsA.class, BadPacketsA::new),
                 entry(BadPacketsB.class, BadPacketsB::new),

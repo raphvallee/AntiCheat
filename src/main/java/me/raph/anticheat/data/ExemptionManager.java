@@ -96,7 +96,7 @@ public final class ExemptionManager {
                 yield false;
             }
             case MOVEMENT, PLAYER -> isExemptAny();
-            case PACKET -> false;
+            case PACKET, EXTERNAL -> false;
         };
     }
 

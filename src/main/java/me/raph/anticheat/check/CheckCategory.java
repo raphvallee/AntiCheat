@@ -22,5 +22,10 @@ public enum CheckCategory {
      * Protocol checks: packets that are invalid or out of order whatever the player is doing. No exemption
      * applies, a vanilla client never sends them.
      */
-    PACKET
+    PACKET,
+    /**
+     * Flags mirrored from another anticheat (Grim, through the optional bridge). No check of this plugin uses it.
+     * No exemption applies: the other plugin already decided.
+     */
+    EXTERNAL
 }
