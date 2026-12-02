@@ -27,13 +27,17 @@ import java.util.function.Supplier;
  * <h2>Threads and ordering</h2>
  * Grim calls these handlers on the player's Netty thread, while it processes a packet. Like the capture listener,
  * they only touch the player's {@link PlayerConnection}: they copy the values into a record and offer it to the
- * inbox, and the main thread processes it in network order. Grim listens before this framework's capture
- * ({@code MONITOR}), so the result for a movement packet is queued right <em>before</em> that packet.
+ * inbox, and the main thread processes it in network order. Grim runs its own copy of PacketEvents, so the order
+ * against this framework's capture follows the Netty pipeline, not listener priorities: usually the result for a
+ * movement packet is queued right <em>before</em> that packet, but not always (see
+ * {@link me.raph.anticheat.update.PredictionUpdate}).
  *
  * <h2>Setbacks</h2>
  * Only one plugin should set players back. By default Grim keeps its own flags and setbacks.
  * {@code framework.grim.cancel-grim-predictions} cancels {@link CompletePredictionEvent}: Grim then neither flags
- * Simulation nor sets back for that movement, and this plugin's {@code PredictionHandler} checks own it.
+ * Simulation nor sets back for that movement. {@code cancel-grim-flags} cancels every {@link FlagEvent}: Grim still
+ * simulates and fires its flag events, but neither alerts, punishes nor sets back. With either one on, this
+ * plugin's {@code PredictionHandler} checks own movement setbacks.
  */
 final class GrimBridge {
 

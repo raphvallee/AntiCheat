@@ -118,6 +118,14 @@ class PluginConfigTest {
         assertFalse(GrimConfig.DEFAULT.mirrorFlags());
         assertFalse(GrimConfig.DEFAULT.cancelGrimFlags());
         assertFalse(GrimConfig.DEFAULT.cancelGrimPredictions());
+        assertFalse(GrimConfig.DEFAULT.pluginOwnsSetbacks(), "Grim keeps its setbacks by default");
+    }
+
+    @Test
+    void eitherCancelHandsSetbacksToThisPlugin() {
+        assertTrue(new GrimConfig(true, false, true, false).pluginOwnsSetbacks());
+        assertTrue(new GrimConfig(true, false, false, true).pluginOwnsSetbacks());
+        assertFalse(new GrimConfig(true, true, false, false).pluginOwnsSetbacks());
     }
 
     @Test

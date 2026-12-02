@@ -7,10 +7,12 @@ package me.raph.anticheat.update;
  * <p>The framework has no prediction engine of its own: these come from Grim, through the optional Grim bridge,
  * only while it is installed ({@link me.raph.anticheat.data.PlayerData#hasPrediction()}).
  *
- * <p>Ordering: Grim simulates a movement packet while it receives it, before this framework captures that packet.
- * The update for a move therefore arrives <em>before</em> the {@link MoveUpdate} of the same packet: the client
- * view and the movement tracker still hold the previous position. Grim may also simulate a tick the client sent no
- * movement packet for, or report a tick late, so do not pair updates with moves one to one.
+ * <p>Ordering: there is one update per movement packet Grim simulated, and none for a tick without one. Grim runs
+ * its own copy of PacketEvents, so which plugin reads a packet first depends on the order of their handlers in the
+ * Netty pipeline, not on listener priorities. Observed with Grim 2.3.75: the update for a move usually arrives just
+ * <em>before</em> the {@link MoveUpdate} of the same packet (the client view and the movement tracker still hold
+ * the previous position), but for the first move after a teleport Grim may report it after that move. Never pair
+ * updates with moves by order.
  *
  * @param source   plugin that ran the simulation, for example {@code "Grim"}
  * @param offset   distance in blocks between the movement the client sent and the closest movement the simulation

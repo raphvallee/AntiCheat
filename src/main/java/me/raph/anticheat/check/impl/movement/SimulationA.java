@@ -18,8 +18,9 @@ import java.util.Locale;
  * {@link #IMMEDIATE_OFFSET}. A legit client with rare rounding errors never gets there, a speed or fly cheat does
  * within seconds.
  *
- * <p>Sets back only when {@code framework.grim.cancel-grim-predictions} is on, that is when this plugin owns movement
- * setbacks instead of Grim: two plugins setting back the same move fight each other.
+ * <p>Sets back only when Grim no longer does ({@code framework.grim.cancel-grim-predictions} or
+ * {@code cancel-grim-flags} on, see {@link me.raph.anticheat.config.GrimConfig#pluginOwnsSetbacks()}): two plugins
+ * setting back the same move fight each other, and with neither setting back the cheater keeps the distance.
  *
  * <p>Reference for {@link PredictionHandler}. Experimental: alerts only, never punishes.
  */
@@ -69,7 +70,7 @@ public final class SimulationA extends Check implements PredictionHandler {
             return;
         }
         flag(String.format(Locale.ROOT, "offset=%.5f advantage=%.3f", offset, advantage));
-        if (data().config().framework().grim().cancelGrimPredictions()) {
+        if (data().config().framework().grim().pluginOwnsSetbacks()) {
             setback(String.format(Locale.ROOT, "offset %.4f", offset));
         }
     }

@@ -93,14 +93,19 @@ class SimulationATest {
     }
 
     @Test
-    void setsBackOnlyWhenGrimPredictionsAreCancelled() {
+    void setsBackOnlyWhenGrimNoLongerDoes() {
         PlayerData grimOwns = data(PluginConfig.defaults());
         predict(grimOwns, 0.25);
         assertFalse(grimOwns.setbacks().isRequested(), "Grim keeps its setbacks by default");
 
-        PlayerData weOwn = data(config(new GrimConfig(true, false, false, true)));
-        predict(weOwn, 0.25);
-        assertTrue(weOwn.setbacks().isRequested());
+        PlayerData predictionsCancelled = data(config(new GrimConfig(true, false, false, true)));
+        predict(predictionsCancelled, 0.25);
+        assertTrue(predictionsCancelled.setbacks().isRequested());
+
+        // A cancelled Grim flag never sets back either: without this, nobody would.
+        PlayerData flagsCancelled = data(config(new GrimConfig(true, false, true, false)));
+        predict(flagsCancelled, 0.25);
+        assertTrue(flagsCancelled.setbacks().isRequested());
     }
 
     @Test

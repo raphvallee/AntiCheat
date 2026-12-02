@@ -172,10 +172,13 @@ only the API, which also keeps it working across Grim updates.
   loaded. An incompatible Grim (a `LinkageError`) is logged and the plugin runs without the bridge.
 - **Threads and order.** Grim calls its events on the player's Netty thread, while it handles a packet. The bridge
   follows rule 7: it copies the values into an `IntegrationInput` record and offers it to the player's inbox, like
-  the capture listener. Grim handles a packet before the capture listener (`MONITOR`) sees it, so what Grim reports
-  about a movement packet is queued just **before** that packet: when `PredictionHandler` runs, the client view
-  and the movement tracker still hold the previous move.
-- **`CompletePredictionEvent`** (one per simulated movement tick) becomes a `PredictionUpdate` with the offset,
+  the capture listener. Grim runs its own copy of PacketEvents, so which plugin reads a packet first follows the
+  order of their handlers in the Netty pipeline, not listener priorities (`MONITOR`). Observed with Grim 2.3.75 and
+  a 26.3 client: `CompletePredictionEvent`, then the `FlagEvent`s of that move, then the capture of the packet, all
+  on the same Netty thread. So what Grim reports about a movement packet is usually queued just **before** that
+  packet (when `PredictionHandler` runs, the client view and the movement tracker still hold the previous move),
+  but for the first move after a teleport Grim may report it after the packet. Checks never pair them by order.
+- **`CompletePredictionEvent`** (one per movement packet Grim simulated, none for a tick without one) becomes a `PredictionUpdate` with the offset,
   dispatched by `PlayerData.handlePrediction` to every `PredictionHandler` (each in its own try/catch).
   `PlayerData.hasPrediction()` tells checks whether the bridge is active and `framework.grim.enabled` is on, so
   they can fall back to delta based logic.
@@ -183,8 +186,11 @@ only the API, which also keeps it working across Grim updates.
   alerts and log only, never punished here) when `framework.grim.mirror-flags` is on.
 - **Setbacks.** Only one plugin should set players back, or both fight over the same move. Grim keeps its flags
   and setbacks by default. `framework.grim.cancel-grim-predictions` cancels `CompletePredictionEvent`, so Grim
-  neither flags Simulation nor sets back, and this plugin's checks own it (`SimulationA` sets back only then).
-  `framework.grim.cancel-grim-flags` cancels every Grim flag (alerts and punishments). Both are off by default.
+  neither flags Simulation nor sets back. `framework.grim.cancel-grim-flags` cancels every Grim flag: Grim still
+  simulates and fires flag events, but neither alerts, punishes nor sets back (a mirrored flag's VL then stays at
+  1). With either one on, this plugin's checks own movement setbacks (`GrimConfig.pluginOwnsSetbacks()`,
+  `SimulationA` sets back only then). Both are off by default.
+- **Testing.** `./gradlew runServer -PwithGrim` adds GrimAC, ViaVersion and ViaBackwards to the dev server.
 - **Transactions.** Grim sends its own pings (ids `0` to `-32767`) and cancels their answers. The framework's ids
   stay below `-32768`, and only pings a connection sent itself are tracked (see
   [Latency compensation](#latency-compensation)), so neither plugin mistakes the other's pings for its own.

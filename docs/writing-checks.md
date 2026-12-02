@@ -43,7 +43,7 @@ Then one line in `CheckRegistry.defaults()`: `entry(ExampleA.class, ExampleA::ne
 | `VelocityHandler`     | when the client certainly applied knockback                    | anti knockback                          |
 | `TransactionHandler`  | every transaction answer                                       | ping spoof, blink                       |
 | `TickHandler`         | every server tick                                              | timeouts, decaying state                |
-| `PredictionHandler`   | every movement tick simulated by Grim (`PredictionUpdate`), only with the Grim bridge | simulation offset checks |
+| `PredictionHandler`   | every movement packet simulated by Grim (`PredictionUpdate`), only with the Grim bridge | simulation offset checks |
 
 A check may implement several. With `ClientPacketHandler`, pick packets with pattern matching:
 
@@ -138,15 +138,15 @@ applied the velocity: its next moves must show it (`update.velocity()` against `
 ## With Grim installed
 
 The framework has no prediction engine. When the GrimAC plugin is installed, the optional bridge
-(`integration/grim`) passes Grim's simulation result for every movement tick to `PredictionHandler` checks.
+(`integration/grim`) passes Grim's simulation result for every movement packet to `PredictionHandler` checks.
 
 - `data().hasPrediction()` is `true` while the bridge runs and `framework.grim.enabled` is on. A check that can work
   either way picks its logic with it; a `PredictionHandler` check simply receives nothing without Grim.
-- A `PredictionUpdate` arrives **before** the `MoveUpdate` of the same packet (Grim reads the packet before the
-  framework captures it), and Grim may simulate ticks without a movement packet: do not pair them one to one.
+- A `PredictionUpdate` usually arrives just **before** the `MoveUpdate` of the same packet, but not always (for
+  the first move after a teleport it can come after): never pair them by order.
 - Only one plugin should set players back. Call `setback` from a `PredictionHandler` check only when
-  `framework.grim.cancel-grim-predictions` is on, which hands Grim's setbacks over to this plugin (like
-  `SimulationA`).
+  `data().config().framework().grim().pluginOwnsSetbacks()` is true (`cancel-grim-predictions` or
+  `cancel-grim-flags` on), which means Grim no longer sets back (like `SimulationA`).
 - Grim's own flags can be shown in alerts and logs as `Grim:<check>` (`framework.grim.mirror-flags`). They are never
   punished here.
 

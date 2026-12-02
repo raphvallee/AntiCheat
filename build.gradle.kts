@@ -82,6 +82,13 @@ tasks {
         minecraftVersion(libs.versions.minecraft.get())
         downloadPlugins {
             modrinth("packetevents", "${libs.versions.packetevents.get()}+spigot")
+            // ./gradlew runServer -PwithGrim: test the Grim bridge. ViaVersion and ViaBackwards let test bots on an
+            // older protocol join. Modrinth version ids, not numbers: Grim shares numbers across loaders.
+            if (project.hasProperty("withGrim")) {
+                modrinth("grimac", "ffdTOsfX") // 2.3.75-f319e16, bukkit
+                modrinth("viaversion", "MBRBVfoZ") // 5.12.3
+                modrinth("viabackwards", "Z5xofDU6") // 5.12.3
+            }
         }
         jvmArgs("-Xms4G", "-Xmx4G", "-Dcom.mojang.eula.agree=true")
     }

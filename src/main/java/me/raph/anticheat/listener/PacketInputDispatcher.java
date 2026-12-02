@@ -36,8 +36,8 @@ import java.util.function.Supplier;
  * {@code ServerPacketHandler}.
  *
  * <p>An {@link IntegrationInput} comes from another plugin (the Grim bridge): a simulated movement tick goes to every
- * {@code PredictionHandler}, a mirrored flag to the violation pipeline. Grim handles a packet before this framework
- * captures it, so what it reports about a packet is queued just before that packet.
+ * {@code PredictionHandler}, a mirrored flag to the violation pipeline. What Grim reports about a packet is usually
+ * queued just before that packet, but not always: never pair them by order.
  *
  * <p>Runs at the start of the tick, before {@link PlayerDataManager#tick()}. The server handles packets between
  * ticks, so by then the world and player state read while building updates already include these packets.

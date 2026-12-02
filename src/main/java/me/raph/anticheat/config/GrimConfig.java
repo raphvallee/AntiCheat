@@ -15,4 +15,12 @@ public record GrimConfig(boolean enabled, boolean mirrorFlags, boolean cancelGri
                          boolean cancelGrimPredictions) {
 
     public static final GrimConfig DEFAULT = new GrimConfig(true, false, false, false);
+
+    /**
+     * Whether Grim no longer sets players back for movement, so this plugin's simulation checks must. Either option
+     * stops Grim's Simulation setbacks: a cancelled prediction is never flagged, and a cancelled flag never sets back.
+     */
+    public boolean pluginOwnsSetbacks() {
+        return cancelGrimPredictions || cancelGrimFlags;
+    }
 }

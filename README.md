@@ -130,7 +130,7 @@ Grim's public API ([GrimAPI](https://github.com/GrimAnticheat/GrimAPI), MIT lice
 It never uses Grim's internals (Grim is GPL licensed). Without GrimAC nothing changes and no GrimAPI class is
 loaded.
 
-- `PredictionHandler` checks (`SimulationA`) receive Grim's offset for every simulated movement tick.
+- `PredictionHandler` checks (`SimulationA`) receive Grim's offset for every movement packet it simulated.
 - Only one plugin should set players back. Grim keeps its flags and setbacks by default.
 
 ```yaml
@@ -138,9 +138,11 @@ framework:
   grim:
     enabled: true                    # read Grim's simulation and flags
     mirror-flags: false              # show Grim's flags in these alerts and logs as Grim:<check> (never punished here)
-    cancel-grim-flags: false         # cancel every Grim flag: this plugin decides
+    cancel-grim-flags: false         # cancel every Grim flag (alerts, punishments, setbacks): SimulationA sets back
     cancel-grim-predictions: false   # cancel Grim's Simulation flags and setbacks: SimulationA sets back instead
 ```
+
+To try it, `./gradlew runServer -PwithGrim` adds GrimAC, ViaVersion and ViaBackwards to the dev server.
 
 The framework's transactions use ping ids below -32768, out of the range Grim uses (0 to -32767), so both
 plugins can run their own transactions side by side.
