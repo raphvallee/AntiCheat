@@ -73,10 +73,14 @@ The client applies a server packet one network trip after the server sent it. Re
 (Bukkit) for a check is therefore wrong by up to a round trip, which is where most false positives of naive
 anticheats come from.
 
-The framework sends **transactions**: ping packets with negative ids, which the client answers (pong) only after
+The framework sends **transactions**: ping packets with ids below -32768, which the client answers (pong) only after
 processing everything sent before them. One goes out at the end of every server tick (`TransactionListener`), and
 one right after every packet that changes what the client may do (`PacketCaptureListener.needsTransaction`:
 teleports, velocity, abilities, game mode, health, effects, attributes, metadata, passengers, windows).
+
+Ids stay out of the `short` range on purpose: Grim sends its own pings with ids `0` to `-32767` and cancels their
+answers. Only a ping the connection itself sent counts as a transaction (`PlayerConnection.claimSent`); another
+plugin's ping is recorded as `Other`, and its answer is `FOREIGN`, so it never waits in the tracker.
 
 Because client and server packets share one queue per player, the main thread sees them in network order. A server
 packet sent between transactions `N` and `N + 1` is:

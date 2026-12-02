@@ -5,6 +5,8 @@ import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPing;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -14,20 +16,36 @@ import java.util.concurrent.atomic.AtomicInteger;
  * abilities, the first teleport, the first chunks) are not missed. {@link me.raph.anticheat.data.PlayerData}
  * takes it over on join.
  *
- * <p>Thread safe: the inbox is concurrent, the entity id is volatile, transaction ids come from an atomic counter.
- * The packet limiter counters are only touched by this player's Netty thread.
+ * <p>Thread safe: the inbox is concurrent, the entity id is volatile, transaction ids come from an atomic counter
+ * and the ids sent but not seen leaving yet are a concurrent set. The packet limiter counters are only touched by
+ * this player's Netty thread.
  */
 public final class PlayerConnection {
 
     /**
-     * Transaction ids are negative, so they never collide with the positive ids other plugins use for pings.
+     * Highest transaction id. Ids are negative and strictly below the {@code short} range: other plugins use
+     * positive ids, and Grim uses {@code 0} to {@code -32767} (it only accepts ids that fit in a {@code short}),
+     * so neither ever sees one of ours as its own, nor we one of theirs.
+     */
+    static final int ID_BASE = Short.MIN_VALUE - 1;
+    /**
+     * Ids cycle through {@code ID_BASE} down to {@code ID_BASE - ID_MASK}, far above {@link Integer#MIN_VALUE}.
      */
     private static final int ID_MASK = 0x3FFF_FFFF;
+    /**
+     * Ids sent but never seen leaving (a cancelled ping) stay in {@link #sentIds}. Past this many, it is cleared,
+     * so a plugin cancelling every ping cannot grow it without limit.
+     */
+    private static final int MAX_UNSEEN_IDS = 4096;
     private static final long SECOND_NANOS = 1_000_000_000L;
 
     private final @Nullable User user;
     private final PacketInbox inbox;
     private final AtomicInteger transactions = new AtomicInteger();
+    /**
+     * Ids of the transactions this connection sent that the capture listener has not seen leave yet.
+     */
+    private final Set<Integer> sentIds = ConcurrentHashMap.newKeySet();
     private volatile int entityId = -1;
 
     private long limiterWindowStart;
@@ -44,14 +62,40 @@ public final class PlayerConnection {
     }
 
     /**
-     * Whether a pong id answers one of the framework's transactions.
+     * Whether {@code id} is in the framework's transaction id range. Says nothing about who sent it: use
+     * {@link #claimSent(int)} for outgoing pings. A pong outside this range is another plugin's.
      */
     public static boolean isTransactionId(int id) {
-        return id < 0 && id >= -1 - ID_MASK;
+        return id <= ID_BASE && id >= ID_BASE - ID_MASK;
     }
 
-    static int transactionId(int counter) {
-        return -1 - (counter & ID_MASK);
+    /**
+     * The id of the transaction number {@code counter}, always in the range of {@link #isTransactionId(int)}.
+     */
+    public static int transactionId(int counter) {
+        return ID_BASE - (counter & ID_MASK);
+    }
+
+    /**
+     * Takes the next transaction id and remembers it as sent by this connection. Any thread.
+     */
+    int nextTransactionId() {
+        int id = transactionId(transactions.getAndIncrement());
+        if (sentIds.size() >= MAX_UNSEEN_IDS) {
+            sentIds.clear();
+        }
+        sentIds.add(id);
+        return id;
+    }
+
+    /**
+     * An outgoing ping with this id is leaving. Netty thread, called by the capture listener.
+     *
+     * @return {@code true} if this connection sent it (once per id): it is one of the framework's transactions.
+     *         {@code false} for another plugin's ping (Grim's, for example), which the framework must ignore
+     */
+    public boolean claimSent(int id) {
+        return isTransactionId(id) && sentIds.remove(id);
     }
 
     /**
@@ -64,7 +108,8 @@ public final class PlayerConnection {
         if (user == null || user.getEncoderState() != ConnectionState.PLAY) {
             return false;
         }
-        user.sendPacket(new WrapperPlayServerPing(transactionId(transactions.getAndIncrement())));
+        // Remembered before sending: the capture listener sees the packet leave right after, on the Netty thread.
+        user.sendPacket(new WrapperPlayServerPing(nextTransactionId()));
         return true;
     }
 

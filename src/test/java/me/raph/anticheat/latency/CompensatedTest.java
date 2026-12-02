@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static me.raph.anticheat.latency.TransactionTrackerTest.T1;
+import static me.raph.anticheat.latency.TransactionTrackerTest.T2;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class CompensatedTest {
@@ -11,22 +14,22 @@ class CompensatedTest {
     @Test
     void followsTheThreeStatesOfAChange() {
         TransactionTracker tracker = TransactionTrackerTest.tracker();
-        tracker.onSent(-1, 0L);
+        tracker.onSent(T1, 0L);
         Compensated<Integer> food = tracker.compensated(20);
 
         // Sent between transaction 1 and 2.
         food.set(4);
-        tracker.onSent(-2, 0L);
+        tracker.onSent(T2, 0L);
         assertEquals(20, food.confirmed());
         assertEquals(4, food.latest());
         assertEquals(List.of(20), food.possible(), "client has not answered the transaction before the change");
 
-        tracker.onPong(-1, 0L);
+        tracker.onPong(T1, 0L);
         assertEquals(List.of(20, 4), food.possible(), "client may have it now");
         assertTrue(food.anyMatch(value -> value == 4));
         assertFalse(food.allMatch(value -> value == 4));
 
-        tracker.onPong(-2, 0L);
+        tracker.onPong(T2, 0L);
         assertEquals(4, food.confirmed());
         assertEquals(List.of(4), food.possible());
         assertTrue(food.isSettled());
@@ -35,8 +38,8 @@ class CompensatedTest {
     @Test
     void possibleRightAwayWhenThePreviousTransactionIsAnswered() {
         TransactionTracker tracker = TransactionTrackerTest.tracker();
-        tracker.onSent(-1, 0L);
-        tracker.onPong(-1, 0L);
+        tracker.onSent(T1, 0L);
+        tracker.onPong(T1, 0L);
         Compensated<String> mode = tracker.compensated("survival");
         mode.set("creative");
         assertEquals(List.of("survival", "creative"), mode.possible());
@@ -47,14 +50,14 @@ class CompensatedTest {
         TransactionTracker tracker = TransactionTrackerTest.tracker();
         Compensated<Integer> value = tracker.compensated(0);
         value.set(1);
-        tracker.onSent(-1, 0L);
+        tracker.onSent(T1, 0L);
         value.set(2);
-        tracker.onSent(-2, 0L);
+        tracker.onSent(T2, 0L);
 
-        tracker.onPong(-1, 0L);
+        tracker.onPong(T1, 0L);
         assertEquals(1, value.confirmed());
         assertEquals(List.of(1, 2), value.possible());
-        tracker.onPong(-2, 0L);
+        tracker.onPong(T2, 0L);
         assertEquals(2, value.confirmed());
     }
 
@@ -64,8 +67,8 @@ class CompensatedTest {
         Compensated<Boolean> flying = tracker.compensated(false);
         flying.set(true);
         flying.setNow(false);
-        tracker.onSent(-1, 0L);
-        tracker.onPong(-1, 0L);
+        tracker.onSent(T1, 0L);
+        tracker.onPong(T1, 0L);
         assertFalse(flying.confirmed(), "the late server change must not undo the client's own change");
         assertTrue(flying.isSettled());
     }
