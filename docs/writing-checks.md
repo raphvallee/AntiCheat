@@ -146,7 +146,8 @@ The framework has no prediction engine. With the supported GrimAC release instal
   Grim.
 - `PredictionUpdate` gives the move's ends (`from`, `to`), the `actual` and `predicted` movement, the `velocity`
   carried into the next tick, `motion` (every `MotionType` step the prediction went through: read effects like
-  `JUMP` or `KNOCKBACK`, not the pipeline steps present on most moves), and on ground, pose and fluid state.
+  `JUMP` or `KNOCKBACK`, not the pipeline steps present on most moves), on ground, pose and fluid state, and
+  `vehicle` (a vehicle move: positions and movement are the vehicle's, and no `MoveUpdate` matches it).
 - It usually arrives just **before** the `MoveUpdate` of the same packet, but not always (after a teleport it can
   come after): match them by `update.to()`, never by order.
 - Around Grim's own setbacks one move can come several times, with an `offset` of 0 while the setback is pending.

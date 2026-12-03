@@ -39,13 +39,14 @@ import java.util.Set;
  * @param inLava              touching lava during the move
  * @param horizontalCollision collided horizontally
  * @param verticalCollision   collided vertically
+ * @param vehicle             a vehicle move: positions and movement are the vehicle's, not the player's
  * @param nanoTime            {@link System#nanoTime()} when the simulation finished
  */
 public record PredictionUpdate(String source, double offset, Vec3 from, Vec3 to, Vec3 actual, Vec3 predicted,
                                Vec3 velocity, Set<MotionType> motion, boolean onGround, boolean lastOnGround,
                                boolean sprinting, boolean sneaking, boolean gliding, boolean swimming,
                                boolean inWater, boolean inLava, boolean horizontalCollision,
-                               boolean verticalCollision, long nanoTime) {
+                               boolean verticalCollision, boolean vehicle, long nanoTime) {
 
     public PredictionUpdate {
         motion = Set.copyOf(motion);

@@ -46,7 +46,7 @@ final class GrimInternals {
                 motion(player.predictedVelocity),
                 player.onGround, player.lastOnGround, player.isSprinting, player.isSneaking, player.isGliding,
                 player.isSwimming, player.wasTouchingWater, player.wasTouchingLava, player.horizontalCollision,
-                player.verticalCollision, System.nanoTime());
+                player.verticalCollision, player.inVehicle(), System.nanoTime());
     }
 
     private static Vec3 vec(Vector3dm vector) {

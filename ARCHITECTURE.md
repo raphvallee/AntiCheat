@@ -184,8 +184,11 @@ Grim does not have. Never use it to flag what Grim's own checks (Simulation abov
   not simulate the player: dead, spectator, flying with abilities, a mob it cannot predict, its exempt
   permission). In the handler `GrimInternals` casts the `GrimUser` to `GrimPlayer` and copies the move into a
   `PredictionUpdate`: positions, actual and predicted movement, velocity, the vector type chain (`MotionType`),
-  on ground flags, pose and fluid state. In 2.3.74 the event fires before Grim moves `x/y/z` into `lastX/Y/Z`, so
-  `from`/`to` are the move's ends (checked live against the packets).
+  on ground flags, pose and fluid state, and whether it is a vehicle move (then positions and movement are the
+  vehicle's). In 2.3.74 the event fires before Grim moves `x/y/z` into `lastX/Y/Z`, so `from`/`to` are the move's
+  ends. Checked live with a real 26.3 client (walking, jumping, sprint jumping, sneaking, swimming, knockback, wind
+  charge explosion, boat, riptide, elytra): every move explained (offset 0), no Grim alert, `to` matching the
+  packet, and the update queued before its packet for 227 of 228 moves.
 - **Threads and order.** The event fires on the player's Netty thread, while Grim handles the packet. The bridge
   follows rule 7: it only offers the record to the player's inbox, like the capture listener. Grim runs its own
   copy of PacketEvents, so which plugin reads a packet first follows the order of their handlers in the Netty
