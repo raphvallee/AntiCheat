@@ -37,8 +37,9 @@ The plugin jar is written to `build/libs/AntiCheat-<version>.jar`. The build als
 
 Requirements: nothing to install. Gradle downloads a Java 25 toolchain if none is found.
 
-On a server, the plugin needs [PacketEvents](https://modrinth.com/plugin/packetevents) 2.14.0 or newer
-installed as a plugin (it is not shaded). GrimAC is optional (see [Grim](#grim-optional)).
+Ignore the `-plain` jar next to it, it is not for servers. The plugin jar bundles
+[PacketEvents](https://github.com/retrooper/packetevents) 2.14.0, relocated, so a server installs nothing else and
+the PacketEvents version other plugins use never matters. GrimAC is optional (see [Grim](#grim-optional)).
 
 ## Run a test server
 
@@ -46,8 +47,7 @@ installed as a plugin (it is not shaded). GrimAC is optional (see [Grim](#grim-o
 ./gradlew runServer
 ```
 
-This downloads Paper 26.3 and PacketEvents, starts it in `run/` with the plugin installed and the EULA
-accepted.
+This downloads Paper 26.3, starts it in `run/` with the plugin installed and the EULA accepted.
 Join on `localhost:25565`, then `op` yourself from the console.
 
 Useful in game:
@@ -226,3 +226,8 @@ Tips:
 - Call `isExempt()` first so the buffer does not fill while the player is exempt.
 - Use the buffer for anything noisy. Prefer missing a cheater over flagging a legit player.
 - `flag()` only reports. Kicking and banning are configured as punishments.
+
+## License
+
+[GPL-3.0](LICENSE). The plugin bundles PacketEvents (GPL-3.0) and builds on GrimAC (GPL-3.0), so anyone you give the
+jar to is entitled to its source under the same license.

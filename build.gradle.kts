@@ -3,6 +3,7 @@ import xyz.jpenilla.resourcefactory.bukkit.Permission
 plugins {
     id("java-library")
     alias(libs.plugins.run.paper)
+    alias(libs.plugins.shadow)
     alias(libs.plugins.resource.factory.bukkit)
 }
 
@@ -19,14 +20,22 @@ repositories {
 
 dependencies {
     compileOnly(libs.paper.api)
-    compileOnly(libs.packetevents.spigot)
+    // Bundled and relocated (shadowJar), so the plugin never depends on the PacketEvents version a server has
+    // installed. Adventure comes from Paper, like for the PacketEvents plugin itself, except the parts Paper 26.3
+    // does not ship (NBT, examination): those are bundled and relocated too.
+    implementation(libs.packetevents.spigot) {
+        exclude(group = "net.kyori")
+    }
+    implementation(libs.adventure.nbt) {
+        isTransitive = false
+    }
+    implementation(libs.examination.api)
+    implementation(libs.examination.string)
     // Optional: only loaded when the GrimAC plugin is installed (integration/grim/GrimIntegration).
     compileOnly(libs.grim.api)
 
     // The Paper API is needed at test runtime too, because tests build PlayerData around a proxied Player.
     testImplementation(libs.paper.api)
-    // Packet records and the client view carry a few PacketEvents types (chunk sections, item stacks).
-    testImplementation(libs.packetevents.spigot)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -39,8 +48,6 @@ bukkitPluginYaml {
     apiVersion = "26.3"
     description = "Modular anticheat core framework"
 
-    // Packet capture (listener/PacketCaptureListener). Installed as its own plugin, not shaded.
-    depend.add("packetevents")
     // Optional Grim bridge (integration/grim): load after GrimAC when it is installed, run fine without it.
     softDepend.add("GrimAC")
 
@@ -78,10 +85,30 @@ tasks {
         useJUnitPlatform()
     }
 
+    jar {
+        // The plugin is the shadow jar. This one lacks PacketEvents and is not meant for servers.
+        archiveClassifier = "plain"
+    }
+
+    shadowJar {
+        archiveClassifier = ""
+        // Its own copy, apart from any other plugin's (the PacketEvents plugin, Grim's relocated copy).
+        relocate("com.github.retrooper.packetevents", "me.raph.anticheat.libs.packetevents.api")
+        relocate("io.github.retrooper.packetevents", "me.raph.anticheat.libs.packetevents.impl")
+        relocate("net.kyori.adventure.nbt", "me.raph.anticheat.libs.adventure.nbt") {
+            // Part of adventure-api, which Paper provides.
+            exclude("net.kyori.adventure.nbt.api.**")
+        }
+        relocate("net.kyori.examination", "me.raph.anticheat.libs.examination")
+    }
+
+    assemble {
+        dependsOn(shadowJar)
+    }
+
     runServer {
         minecraftVersion(libs.versions.minecraft.get())
         downloadPlugins {
-            modrinth("packetevents", "${libs.versions.packetevents.get()}+spigot")
             // ./gradlew runServer -PwithGrim: test the Grim bridge. ViaVersion and ViaBackwards let test bots on an
             // older protocol join. Modrinth version ids, not numbers: Grim shares numbers across loaders.
             if (project.hasProperty("withGrim")) {

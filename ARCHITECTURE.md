@@ -133,6 +133,11 @@ Known limits, accepted on purpose:
 
 ## Packet pipeline
 
+PacketEvents is bundled in the plugin jar and relocated to `me.raph.anticheat.libs.packetevents` (`shadowJar`).
+`AntiCheatPlugin` builds its own instance in `onLoad`, initialises it in `onEnable` and terminates it in
+`onDisable`: no other plugin's copy (the PacketEvents plugin, Grim's) is ever shared, and their versions do not
+matter. Each copy injects its own handler into the Netty pipeline.
+
 - **Connection.** `ConnectionManager` creates a `PlayerConnection` on the first play packet of a channel, before
   the player joins, so login packets (join game, abilities, first chunks, inventory) are not missed. `PlayerData`
   takes it over on join. A connection belongs to one PacketEvents `User`, so a late packet of an old channel never

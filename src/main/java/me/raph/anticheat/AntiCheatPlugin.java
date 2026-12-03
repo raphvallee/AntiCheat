@@ -3,6 +3,8 @@ package me.raph.anticheat;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListenerCommon;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
+import com.github.retrooper.packetevents.settings.PacketEventsSettings;
+import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
@@ -33,7 +35,16 @@ public final class AntiCheatPlugin extends JavaPlugin {
     private final List<PacketListenerCommon> packetListeners = new ArrayList<>();
 
     @Override
+    public void onLoad() {
+        // PacketEvents is bundled (relocated, see build.gradle.kts): this plugin owns its own instance, apart from
+        // any other plugin's copy, so it never depends on the version a server has installed.
+        PacketEvents.setAPI(SpigotPacketEventsBuilder.build(this, new PacketEventsSettings().checkForUpdates(false)));
+        PacketEvents.getAPI().load();
+    }
+
+    @Override
     public void onEnable() {
+        PacketEvents.getAPI().init();
         CheckRegistry registry = CheckRegistry.defaults();
         ConfigManager config = new ConfigManager(this, registry.ids());
         AlertManager alerts = new AlertManager(this, config::get);
@@ -53,7 +64,6 @@ public final class AntiCheatPlugin extends JavaPlugin {
         plugins.registerEvents(movement, this);
         plugins.registerEvents(new ExemptionListener(dataManager), this);
         plugins.registerEvents(new TransactionListener(dataManager), this);
-        // PacketEvents is a separate plugin (plugin.yml depend), so its API is ready by now.
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
                 new PacketLimiterListener(this, connections, config::get), PacketListenerPriority.LOWEST));
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
@@ -83,7 +93,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        // PacketEvents outlives this plugin: stop capturing before the data goes away.
+        // Stop capturing before the data goes away.
         for (PacketListenerCommon listener : packetListeners) {
             PacketEvents.getAPI().getEventManager().unregisterListener(listener);
         }
@@ -98,5 +108,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
         if (dataManager != null) {
             dataManager.clear();
         }
+        // Our own instance: removes its injection from every player's channel.
+        PacketEvents.getAPI().terminate();
     }
 }
