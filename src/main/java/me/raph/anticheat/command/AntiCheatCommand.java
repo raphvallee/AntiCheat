@@ -326,7 +326,7 @@ public final class AntiCheatCommand {
             return 0;
         }
         for (PlayerData data : dataManager.all()) {
-            data.applyConfig(reloaded);
+            data.applyConfig(reloaded, config.yaml());
         }
         List<String> warnings = config.lastWarnings();
         if (warnings.isEmpty()) {

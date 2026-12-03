@@ -1,22 +1,17 @@
 package me.raph.anticheat.data.tracker;
 
+import me.raph.anticheat.server.BukkitProbes;
+import me.raph.anticheat.server.Probes;
 import me.raph.anticheat.update.MoveUpdate;
 import me.raph.anticheat.update.Vec3;
-import me.raph.anticheat.util.LocationUtil;
 import me.raph.anticheat.util.MathUtil;
-import org.bukkit.Location;
-import org.bukkit.World;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
-import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 
 /**
  * Shared movement state of one player. Updated exactly once per move by the movement listener,
  * then turned into an immutable {@link MoveUpdate} for the checks.
  *
- * <p>Main thread only: {@link #process(Vec3, boolean, int)} reads the world and the player's effects. Moves come
+ * <p>Main thread only. What the server world says about each move (ground, blocks around, effects) comes in a
+ * {@link Probes.MoveProbe}, so this class never reads Bukkit and a replay gets the same answers. Moves come
  * from client packets, which only carry the new position, so the tracker keeps the previous one as the baseline.
  * Until it has one (after joining, a teleport, a vehicle ride or lost packets) it is {@linkplain #awaitingResync()
  * awaiting a resync}, and the next position only becomes the new baseline.
@@ -28,11 +23,9 @@ public final class MovementTracker {
      */
     public static final int NEVER = 10_000;
 
-    public static final double DEFAULT_MOVEMENT_SPEED = 0.1;
+    public static final double DEFAULT_MOVEMENT_SPEED = BukkitProbes.DEFAULT_MOVEMENT_SPEED;
 
     private static final int RECENT_MOVE_TICKS = 2;
-
-    private final Player player;
 
     // Null until the first resync.
     private Vec3 lastPosition;
@@ -69,10 +62,6 @@ public final class MovementTracker {
     private int ticksSinceBounce = NEVER;
     private int ticksSinceCeiling = NEVER;
 
-    public MovementTracker(Player player) {
-        this.player = player;
-    }
-
     private static int since(int previous, boolean now) {
         return now ? 0 : Math.min(previous + 1, NEVER);
     }
@@ -83,18 +72,14 @@ public final class MovementTracker {
      * @param to             position claimed by the client
      * @param clientOnGround ground state claimed by the client
      * @param serverTick     current server tick number
+     * @param probe          what the server world says about {@code to}
      * @throws IllegalStateException if {@link #awaitingResync()}: there is no baseline to measure the move from
      */
-    @SuppressWarnings("deprecation") // Entity#isInBubbleColumn, kept as a backup of the block scan.
-    public MoveUpdate process(Vec3 to, boolean clientOnGround, int serverTick) {
+    public MoveUpdate process(Vec3 to, boolean clientOnGround, int serverTick, Probes.MoveProbe probe) {
         if (awaitingResync) {
             throw new IllegalStateException("No baseline position, resync first");
         }
         lastMoveTick = serverTick;
-        World world = player.getWorld();
-        double width = player.getWidth();
-        double height = player.getHeight();
-        Location at = new Location(world, to.x(), to.y(), to.z());
 
         lastPosition = position;
         position = to;
@@ -107,7 +92,7 @@ public final class MovementTracker {
         deltaXZ = MathUtil.hypot(deltaX, deltaZ);
 
         lastOnGround = onGround;
-        onGround = LocationUtil.isOnGround(world, at, width);
+        onGround = probe.onGround();
         this.clientOnGround = clientOnGround;
         if (onGround) {
             groundTicks++;
@@ -117,25 +102,20 @@ public final class MovementTracker {
             groundTicks = 0;
         }
 
-        LocationUtil.Surroundings around = LocationUtil.scan(world, at, width, height);
-        boolean liquid = around.liquid() || player.isInWater() || player.isInLava() || player.isInBubbleColumn();
-        boolean climbable = around.climbable() || player.isClimbing();
-        boolean web = around.web() || player.isInPowderedSnow();
-
-        ticksSinceLevitation = since(ticksSinceLevitation, player.hasPotionEffect(PotionEffectType.LEVITATION));
-        ticksSinceSlowFalling = since(ticksSinceSlowFalling, player.hasPotionEffect(PotionEffectType.SLOW_FALLING));
-        ticksSinceIce = since(ticksSinceIce, around.ice());
-        ticksSinceSoulSand = since(ticksSinceSoulSand, around.soulSand());
-        ticksSinceStep = since(ticksSinceStep, around.step());
-        ticksSinceLiquid = since(ticksSinceLiquid, liquid);
-        ticksSinceClimbable = since(ticksSinceClimbable, climbable);
-        ticksSinceWeb = since(ticksSinceWeb, web);
-        ticksSinceBounce = since(ticksSinceBounce, around.bounce());
-        ticksSinceCeiling = since(ticksSinceCeiling, LocationUtil.isHeadBlocked(world, at, width, height));
+        ticksSinceLevitation = since(ticksSinceLevitation, probe.levitation());
+        ticksSinceSlowFalling = since(ticksSinceSlowFalling, probe.slowFalling());
+        ticksSinceIce = since(ticksSinceIce, probe.ice());
+        ticksSinceSoulSand = since(ticksSinceSoulSand, probe.soulSand());
+        ticksSinceStep = since(ticksSinceStep, probe.step());
+        ticksSinceLiquid = since(ticksSinceLiquid, probe.liquid());
+        ticksSinceClimbable = since(ticksSinceClimbable, probe.climbable());
+        ticksSinceWeb = since(ticksSinceWeb, probe.web());
+        ticksSinceBounce = since(ticksSinceBounce, probe.bounce());
+        ticksSinceCeiling = since(ticksSinceCeiling, probe.headBlocked());
 
         MoveUpdate.Environment environment = new MoveUpdate.Environment(
-                level(PotionEffectType.SPEED),
-                level(PotionEffectType.JUMP_BOOST),
+                probe.speedLevel(),
+                probe.jumpLevel(),
                 ticksSinceLevitation,
                 ticksSinceSlowFalling,
                 ticksSinceIce,
@@ -146,7 +126,7 @@ public final class MovementTracker {
                 ticksSinceWeb,
                 ticksSinceBounce,
                 ticksSinceCeiling,
-                movementSpeed());
+                probe.movementSpeed());
 
         return new MoveUpdate(lastPosition, position,
                 deltaX, deltaY, deltaZ, deltaXZ, lastDeltaXZ, lastDeltaY,
@@ -204,16 +184,6 @@ public final class MovementTracker {
 
     public int ticksSinceMove(int serverTick) {
         return Math.max(0, serverTick - lastMoveTick);
-    }
-
-    private double movementSpeed() {
-        AttributeInstance attribute = player.getAttribute(Attribute.MOVEMENT_SPEED);
-        return attribute == null ? DEFAULT_MOVEMENT_SPEED : attribute.getValue();
-    }
-
-    private int level(PotionEffectType type) {
-        PotionEffect effect = player.getPotionEffect(type);
-        return effect == null ? 0 : effect.getAmplifier() + 1;
     }
 
     /**

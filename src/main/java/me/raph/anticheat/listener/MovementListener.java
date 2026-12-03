@@ -2,6 +2,10 @@ package me.raph.anticheat.listener;
 
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
+import me.raph.anticheat.server.Answers;
+import me.raph.anticheat.server.BukkitProbes;
+import me.raph.anticheat.server.Probes;
+import me.raph.anticheat.server.ServerEvent;
 import me.raph.anticheat.update.MoveUpdate;
 import me.raph.anticheat.update.Vec3;
 import org.bukkit.Bukkit;
@@ -33,8 +37,10 @@ public final class MovementListener implements Listener {
      * has a baseline and no teleport is pending.
      */
     void handleMove(PlayerData data, Vec3 position, boolean onGround) {
-        data.exemptions().refresh(data.player());
-        MoveUpdate update = data.movement().process(position, onGround, Bukkit.getCurrentTick());
+        data.exemptions().refresh(data.liveState());
+        Player player = data.player();
+        Probes.MoveProbe probe = data.server().answer(Answers.MOVE, () -> BukkitProbes.move(player, position));
+        MoveUpdate update = data.movement().process(position, onGround, data.server().tick(), probe);
         data.handleMove(update);
         data.exemptions().consumeMove();
     }
@@ -52,7 +58,7 @@ public final class MovementListener implements Listener {
             if (passenger instanceof Player player) {
                 PlayerData data = dataManager.get(player);
                 if (data != null) {
-                    data.movement().processVehicleMove(length, tick);
+                    data.apply(new ServerEvent.VehicleMove(length, tick));
                 }
             }
         }

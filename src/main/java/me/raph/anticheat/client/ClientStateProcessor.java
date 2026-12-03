@@ -1,17 +1,17 @@
 package me.raph.anticheat.client;
 
 import com.github.retrooper.packetevents.protocol.potion.PotionType;
-import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import me.raph.anticheat.latency.TransactionTracker;
 import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.server.Answers;
+import me.raph.anticheat.server.Probes;
+import me.raph.anticheat.server.ServerView;
 import me.raph.anticheat.update.VelocityUpdate;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
-import org.bukkit.entity.Player;
 import org.bukkit.entity.Pose;
 import org.bukkit.inventory.EquipmentSlot;
-import org.bukkit.potion.PotionEffectType;
 import org.jspecify.annotations.Nullable;
 
 import java.util.EnumSet;
@@ -37,16 +37,18 @@ public final class ClientStateProcessor {
             Material.OMINOUS_BOTTLE, Material.BRUSH);
 
     private final TransactionTracker latency;
+    private final ServerView server;
     private final ClientPlayer self;
     private final ClientEntities entities;
     private final ClientWorld world;
     private final ClientInventory inventory;
     private final Consumer<VelocityUpdate> velocityListener;
 
-    public ClientStateProcessor(TransactionTracker latency, ClientPlayer self, ClientEntities entities,
-                                ClientWorld world, ClientInventory inventory,
+    public ClientStateProcessor(TransactionTracker latency, ServerView server, ClientPlayer self,
+                                ClientEntities entities, ClientWorld world, ClientInventory inventory,
                                 Consumer<VelocityUpdate> velocityListener) {
         this.latency = latency;
+        this.server = server;
         this.self = self;
         this.entities = entities;
         this.world = world;
@@ -64,12 +66,8 @@ public final class ClientStateProcessor {
         };
     }
 
-    private static @Nullable PotionEffectType effectType(PotionType type) {
-        try {
-            return SpigotConversionUtil.toBukkitPotionEffectType(type);
-        } catch (RuntimeException e) {
-            return null;
-        }
+    private static String effectKey(PotionType type) {
+        return type.getName().toString();
     }
 
     private static @Nullable Pose pose(@Nullable String name) {
@@ -89,9 +87,9 @@ public final class ClientStateProcessor {
     /**
      * Seeds what packets sent before the anticheat saw the player cannot tell. Main thread, on join.
      */
-    public void initialize(Player player) {
-        self.setBrand(player.getClientBrandName());
-        inventory.seed(player.getInventory());
+    public void initialize(Probes.JoinState join) {
+        self.setBrand(join.brand());
+        inventory.seed(join.inventory());
     }
 
     // ---------------------------------------------------------------- client packets
@@ -118,7 +116,9 @@ public final class ClientStateProcessor {
                 }
             }
             case ClientPacket.UseItem use -> {
-                if (isUsable(inventory.typeInHand(use.hand()))) {
+                // Item types need the server registries: answered by the server view, so a replay gets the same.
+                if (server.answer(Answers.USABLE_ITEM, use.hand().name(),
+                        () -> isUsable(inventory.typeInHand(use.hand())))) {
                     self.setUsingItem(use.hand());
                 }
             }
@@ -228,15 +228,14 @@ public final class ClientStateProcessor {
                 }
             }
             case ServerPacket.Effect effect -> {
-                PotionEffectType type = effect.entityId() == self.entityId() ? effectType(effect.type()) : null;
-                if (type != null) {
-                    self.effect(type).set(new ClientPlayer.ActiveEffect(effect.amplifier(), effect.durationTicks()));
+                if (effect.entityId() == self.entityId()) {
+                    self.effect(effectKey(effect.type()))
+                            .set(new ClientPlayer.ActiveEffect(effect.amplifier(), effect.durationTicks()));
                 }
             }
             case ServerPacket.RemoveEffect effect -> {
-                PotionEffectType type = effect.entityId() == self.entityId() ? effectType(effect.type()) : null;
-                if (type != null) {
-                    self.effect(type).set(ClientPlayer.ActiveEffect.NONE);
+                if (effect.entityId() == self.entityId()) {
+                    self.effect(effectKey(effect.type())).set(ClientPlayer.ActiveEffect.NONE);
                 }
             }
             case ServerPacket.Passengers passengers -> passengers(passengers);

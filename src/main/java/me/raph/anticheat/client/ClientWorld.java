@@ -3,17 +3,19 @@ package me.raph.anticheat.client;
 import com.github.retrooper.packetevents.protocol.world.chunk.BaseChunk;
 import me.raph.anticheat.latency.TransactionTracker;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.server.Answers;
+import me.raph.anticheat.server.BukkitProbes;
+import me.raph.anticheat.server.ServerView;
 import me.raph.anticheat.update.BlockPos;
 import org.bukkit.Material;
-import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Player;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 /**
  * The blocks as the client sees them: a copy of every chunk and block change the server sent to this player,
@@ -29,15 +31,21 @@ import java.util.function.Supplier;
 public final class ClientWorld {
 
     private final TransactionTracker latency;
-    private final Supplier<@Nullable World> serverWorld;
+    private final ServerView server;
+    private final Player player;
     private final Map<Long, Column> chunks = new HashMap<>();
     private final Map<Long, List<PendingBlock>> pending = new HashMap<>();
     private int minY = -64;
     private int height = 384;
 
-    public ClientWorld(TransactionTracker latency, Supplier<@Nullable World> serverWorld) {
+    /**
+     * @param server where blocks of untracked chunks come from
+     * @param player only read through {@code server}
+     */
+    public ClientWorld(TransactionTracker latency, ServerView server, Player player) {
         this.latency = latency;
-        this.serverWorld = serverWorld;
+        this.server = server;
+        this.player = player;
     }
 
     private static long chunkKey(int chunkX, int chunkZ) {
@@ -74,11 +82,9 @@ public final class ClientWorld {
         if (id >= 0) {
             return BlockStates.toBlockData(id);
         }
-        World world = serverWorld.get();
-        if (world != null && world.isChunkLoaded(x >> 4, z >> 4)) {
-            return world.getBlockData(x, y, z);
-        }
-        return Material.AIR.createBlockData();
+        BlockData block = server.answer(Answers.SERVER_BLOCK, x + "," + y + "," + z,
+                () -> BukkitProbes.block(player, x, y, z));
+        return block == null ? Material.AIR.createBlockData() : block;
     }
 
     public BlockData blockData(BlockPos position) {

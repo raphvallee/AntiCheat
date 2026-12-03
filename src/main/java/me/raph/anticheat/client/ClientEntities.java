@@ -1,13 +1,15 @@
 package me.raph.anticheat.client;
 
-import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import me.raph.anticheat.latency.TransactionTracker;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.server.Answers;
+import me.raph.anticheat.server.BukkitProbes;
+import me.raph.anticheat.server.Probes;
+import me.raph.anticheat.server.ServerView;
 import me.raph.anticheat.update.Box;
 import me.raph.anticheat.update.Vec3;
-import org.bukkit.World;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Player;
 import org.bukkit.entity.Pose;
 import org.jspecify.annotations.Nullable;
 
@@ -19,7 +21,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Supplier;
 
 /**
  * Every entity the client knows about, with latency compensated positions. Built only from packets, so it also
@@ -33,23 +34,41 @@ public final class ClientEntities {
     private static final int RELATIVE_Y = 1 << 1;
     private static final int RELATIVE_Z = 1 << 2;
 
+    /**
+     * Bukkit entity types by key, for example {@code minecraft:zombie}. Built from the enum alone, so it works
+     * without a server (replays).
+     */
+    private static final Map<String, EntityType> TYPES = typesByKey();
+
     private final TransactionTracker latency;
-    private final Supplier<@Nullable World> world;
+    private final ServerView server;
+    private final Player player;
     private final Map<Integer, TrackedEntity> entities = new HashMap<>();
     private final Set<TrackedEntity> interpolating = new HashSet<>();
 
-    public ClientEntities(TransactionTracker latency, Supplier<@Nullable World> world) {
+    /**
+     * @param server where entity sizes come from
+     * @param player only read through {@code server}
+     */
+    public ClientEntities(TransactionTracker latency, ServerView server, Player player) {
         this.latency = latency;
-        this.world = world;
+        this.server = server;
+        this.player = player;
     }
 
-    private static EntityType bukkitType(com.github.retrooper.packetevents.protocol.entity.type.EntityType type) {
-        try {
-            EntityType converted = SpigotConversionUtil.toBukkitEntityType(type);
-            return converted == null ? EntityType.UNKNOWN : converted;
-        } catch (RuntimeException e) {
-            return EntityType.UNKNOWN;
+    private static Map<String, EntityType> typesByKey() {
+        Map<String, EntityType> types = new HashMap<>();
+        for (EntityType type : EntityType.values()) {
+            if (type != EntityType.UNKNOWN) {
+                types.put(type.getKey().toString(), type);
+            }
         }
+        return Map.copyOf(types);
+    }
+
+    static EntityType bukkitType(com.github.retrooper.packetevents.protocol.entity.type.EntityType type) {
+        EntityType converted = TYPES.get(type.getName().toString());
+        return converted == null ? EntityType.UNKNOWN : converted;
     }
 
     private static @Nullable Pose bukkitPose(String name) {
@@ -248,15 +267,8 @@ public final class ClientEntities {
         interpolating.clear();
     }
 
-    private @Nullable Entity lookup(int entityId) {
-        World current = world.get();
-        if (current == null) {
-            return null;
-        }
-        try {
-            return SpigotConversionUtil.getEntityById(current, entityId);
-        } catch (RuntimeException e) {
-            return null;
-        }
+    private Probes.@Nullable EntitySize lookup(int entityId) {
+        return server.answer(Answers.ENTITY_SIZE, Integer.toString(entityId),
+                () -> BukkitProbes.entitySize(player, entityId));
     }
 }

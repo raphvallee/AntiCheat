@@ -1,10 +1,9 @@
 package me.raph.anticheat.data;
 
 import me.raph.anticheat.update.Vec3;
-import org.bukkit.Location;
-import org.bukkit.entity.Player;
-import org.bukkit.event.player.PlayerTeleportEvent;
 import org.jspecify.annotations.Nullable;
+
+import java.util.function.Predicate;
 
 /**
  * Setbacks: teleporting a player back to the last position no check objected to, so a cheat gains nothing
@@ -55,19 +54,18 @@ public final class SetbackManager {
     /**
      * Carries out the pending setback, if any.
      *
-     * @param allowed {@code false} to drop the request (setbacks disabled, or the player bypasses)
+     * @param allowed  {@code false} to drop the request (setbacks disabled, or the player bypasses)
+     * @param teleport teleports the player to the safe position; answers {@code false} when it could not (the
+     *                 player rides something)
      * @return the reason of the setback carried out, {@code null} when none was
      */
-    public @Nullable String apply(Player player, boolean allowed) {
+    public @Nullable String apply(boolean allowed, Predicate<Vec3> teleport) {
         String reason = pendingReason;
         pendingReason = null;
         Vec3 target = safePosition;
-        if (reason == null || !allowed || target == null || player.isInsideVehicle()) {
+        if (reason == null || !allowed || target == null || !teleport.test(target)) {
             return null;
         }
-        Location location = player.getLocation();
-        location.set(target.x(), target.y(), target.z());
-        player.teleport(location, PlayerTeleportEvent.TeleportCause.PLUGIN);
         setbacks++;
         return reason;
     }

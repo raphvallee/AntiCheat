@@ -23,6 +23,7 @@ public final class ConfigManager {
     private final List<String> knownChecks;
     private volatile PluginConfig current;
     private volatile List<String> lastWarnings = List.of();
+    private volatile String yaml = "";
 
     public ConfigManager(JavaPlugin plugin, Collection<String> knownChecks) {
         this.plugin = plugin;
@@ -33,7 +34,9 @@ public final class ConfigManager {
         } catch (ConfigException e) {
             plugin.getSLF4JLogger().error("{} Using the built-in defaults until it is fixed and /ac reload is run.",
                     e.getMessage());
-            loaded = parse(bundledDefaults());
+            YamlConfiguration defaults = bundledDefaults();
+            yaml = defaults.saveToString();
+            loaded = parse(defaults);
         }
         this.current = loaded;
     }
@@ -110,6 +113,39 @@ public final class ConfigManager {
         return lastWarnings;
     }
 
+    /**
+     * The whole {@code config.yml} the current config was loaded from, as YAML. Stored in recordings, so a replay
+     * runs with the same settings.
+     */
+    public String yaml() {
+        return yaml;
+    }
+
+    /**
+     * Builds a config from YAML text the way {@link #reload()} builds it from the file: missing keys take the
+     * defaults bundled with the plugin (read from the class path). For replays, without a server.
+     *
+     * @throws ConfigException if the text is not valid YAML
+     */
+    public static PluginConfig parse(String text, Collection<String> knownChecks, List<String> warnings)
+            throws ConfigException {
+        YamlConfiguration loaded = new YamlConfiguration();
+        try {
+            loaded.loadFromString(text);
+        } catch (InvalidConfigurationException e) {
+            throw new ConfigException(FILE_NAME + " could not be parsed: " + firstLines(e.getMessage()), e);
+        }
+        InputStream stream = ConfigManager.class.getClassLoader().getResourceAsStream(FILE_NAME);
+        if (stream != null) {
+            try (Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+                loaded.setDefaults(YamlConfiguration.loadConfiguration(reader));
+            } catch (IOException ignored) {
+                // No defaults: every missing key takes the code default.
+            }
+        }
+        return PluginConfig.load(loaded, warnings, knownChecks);
+    }
+
     private PluginConfig read() throws ConfigException {
         plugin.saveDefaultConfig();
         File file = new File(plugin.getDataFolder(), FILE_NAME);
@@ -119,8 +155,11 @@ public final class ConfigManager {
         } catch (IOException | InvalidConfigurationException e) {
             throw new ConfigException(FILE_NAME + " could not be loaded: " + firstLines(e.getMessage()), e);
         }
+        String text = yaml.saveToString();
         yaml.setDefaults(bundledDefaults());
-        return parse(yaml);
+        PluginConfig parsed = parse(yaml);
+        this.yaml = text;
+        return parsed;
     }
 
     private PluginConfig parse(YamlConfiguration yaml) {

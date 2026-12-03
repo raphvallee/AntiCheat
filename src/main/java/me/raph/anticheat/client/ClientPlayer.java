@@ -3,16 +3,17 @@ package me.raph.anticheat.client;
 import me.raph.anticheat.latency.Compensated;
 import me.raph.anticheat.latency.TransactionTracker;
 import me.raph.anticheat.network.ClientPacket;
+import me.raph.anticheat.server.Answers;
+import me.raph.anticheat.server.BukkitProbes;
+import me.raph.anticheat.server.Probes;
+import me.raph.anticheat.server.ServerView;
 import me.raph.anticheat.update.Vec3;
 import org.bukkit.GameMode;
-import org.bukkit.NamespacedKey;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Pose;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.MainHand;
-import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.jspecify.annotations.Nullable;
 
@@ -36,6 +37,7 @@ public final class ClientPlayer {
 
     private final TransactionTracker latency;
     private final Player player;
+    private final ServerView server;
     private final Compensated<GameMode> gameMode;
     private final Compensated<Abilities> abilities;
     private final Compensated<Health> health;
@@ -44,7 +46,10 @@ public final class ClientPlayer {
     private final Compensated<Byte> flags;
     private final Compensated<Pose> pose;
     private final Compensated<WorldBorder> worldBorder;
-    private final Map<PotionEffectType, Compensated<ActiveEffect>> effects = new HashMap<>();
+    /**
+     * By effect key, for example {@code minecraft:speed}.
+     */
+    private final Map<String, Compensated<ActiveEffect>> effects = new HashMap<>();
     private final Map<String, Compensated<Double>> attributes = new HashMap<>();
     private final Map<String, Long> cooldownEnds = new HashMap<>();
     private final List<PendingVelocity> velocities = new ArrayList<>();
@@ -73,44 +78,33 @@ public final class ClientPlayer {
     private boolean horizontalCollision;
     private boolean hasRotation;
 
-    public ClientPlayer(TransactionTracker latency, Player player) {
+    /**
+     * @param player only read through {@code server}
+     * @param server where attributes not sent yet come from
+     * @param join   the player when their data was created
+     */
+    public ClientPlayer(TransactionTracker latency, Player player, ServerView server, Probes.JoinState join) {
         this.latency = latency;
         this.player = player;
-        this.entityId = player.getEntityId();
-        GameMode mode = player.getGameMode();
+        this.server = server;
+        this.entityId = join.entityId();
+        GameMode mode = join.gameMode();
         this.gameMode = latency.compensated(mode == null ? GameMode.SURVIVAL : mode);
-        this.abilities = latency.compensated(new Abilities(false, player.isFlying(),
-                player.getAllowFlight(), mode == GameMode.CREATIVE, player.getFlySpeed() / 2f,
-                player.getWalkSpeed() / 2f));
-        this.flyingByClient = player.isFlying();
-        this.health = latency.compensated(new Health((float) player.getHealth(), player.getFoodLevel(),
-                player.getSaturation()));
+        this.abilities = latency.compensated(new Abilities(false, join.flying(), join.allowFlight(),
+                mode == GameMode.CREATIVE, join.flySpeed(), join.walkSpeed()));
+        this.flyingByClient = join.flying();
+        this.health = latency.compensated(new Health(join.health(), join.food(), join.saturation()));
         this.vehicleId = latency.compensated(-1);
         this.cameraId = latency.compensated(-1);
         this.flags = latency.compensated((byte) 0);
-        Pose current = player.getPose();
+        Pose current = join.pose();
         this.pose = latency.compensated(current == null ? Pose.STANDING : current);
         this.worldBorder = latency.compensated(new WorldBorder(0.0, 0.0, 5.9999968E7));
-        this.sneaking = player.isSneaking();
-        this.sprinting = player.isSprinting();
-        this.gliding = player.isGliding();
-        java.util.Collection<PotionEffect> active = player.getActivePotionEffects();
-        if (active != null) {
-            for (PotionEffect effect : active) {
-                effect(effect.getType()).setNow(new ActiveEffect(effect.getAmplifier(), effect.getDuration()));
-            }
-        }
-    }
-
-    private static @Nullable Attribute attributeByKey(String key) {
-        NamespacedKey namespaced = NamespacedKey.fromString(key);
-        if (namespaced == null) {
-            return null;
-        }
-        try {
-            return org.bukkit.Registry.ATTRIBUTE.get(namespaced);
-        } catch (RuntimeException e) {
-            return null;
+        this.sneaking = join.sneaking();
+        this.sprinting = join.sprinting();
+        this.gliding = join.gliding();
+        for (Probes.Effect effect : join.effects()) {
+            effect(effect.key()).setNow(new ActiveEffect(effect.amplifier(), effect.durationTicks()));
         }
     }
 
@@ -170,14 +164,21 @@ public final class ClientPlayer {
      * A potion effect as the client sees it; {@link ActiveEffect#NONE} when the client does not have it.
      */
     public Compensated<ActiveEffect> effect(PotionEffectType type) {
-        return effects.computeIfAbsent(type, key -> latency.compensated(ActiveEffect.NONE));
+        return effect(type.getKey().toString());
+    }
+
+    /**
+     * Same as {@link #effect(PotionEffectType)} by key, for example {@code "minecraft:speed"}.
+     */
+    public Compensated<ActiveEffect> effect(String key) {
+        return effects.computeIfAbsent(key, ignored -> latency.compensated(ActiveEffect.NONE));
     }
 
     /**
      * Confirmed level of an effect (amplifier + 1), 0 when absent.
      */
     public int effectLevel(PotionEffectType type) {
-        Compensated<ActiveEffect> effect = effects.get(type);
+        Compensated<ActiveEffect> effect = effects.get(type.getKey().toString());
         return effect == null ? 0 : effect.confirmed().level();
     }
 
@@ -185,7 +186,7 @@ public final class ClientPlayer {
      * Highest level the client may have for this effect right now, 0 when absent.
      */
     public int maxPossibleEffectLevel(PotionEffectType type) {
-        Compensated<ActiveEffect> effect = effects.get(type);
+        Compensated<ActiveEffect> effect = effects.get(type.getKey().toString());
         if (effect == null) {
             return 0;
         }
@@ -217,9 +218,7 @@ public final class ClientPlayer {
     }
 
     private double serverAttribute(String key) {
-        Attribute attribute = attributeByKey(key);
-        AttributeInstance instance = attribute == null ? null : player.getAttribute(attribute);
-        return instance == null ? 0.0 : instance.getValue();
+        return server.answer(Answers.ATTRIBUTE, key, () -> BukkitProbes.attribute(player, key));
     }
 
     /**

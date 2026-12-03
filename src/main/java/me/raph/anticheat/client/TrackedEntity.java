@@ -1,9 +1,9 @@
 package me.raph.anticheat.client;
 
 import me.raph.anticheat.latency.Compensated;
+import me.raph.anticheat.server.Probes;
 import me.raph.anticheat.update.Box;
 import me.raph.anticheat.update.Vec3;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Pose;
 import org.jspecify.annotations.Nullable;
@@ -53,10 +53,10 @@ public final class TrackedEntity {
         this.interpolationTicks = type.isAlive() ? 3 : 10;
     }
 
-    void resize(@Nullable Entity entity) {
-        if (entity != null) {
-            width = entity.getWidth();
-            height = entity.getHeight();
+    void resize(Probes.@Nullable EntitySize size) {
+        if (size != null) {
+            width = size.width();
+            height = size.height();
             knownSize = true;
         }
     }

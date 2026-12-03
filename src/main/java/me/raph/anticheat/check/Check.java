@@ -107,6 +107,7 @@ public abstract class Check {
         }
         if (isExempt()) {
             debug("flag ignored (exempt): " + debug);
+            data.reportSuppressedFlag(this, debug);
             return;
         }
         double previousVl = vl;
@@ -121,7 +122,7 @@ public abstract class Check {
                 previousVl,
                 vl,
                 debug,
-                System.currentTimeMillis()));
+                data.server().millis()));
     }
 
     /**

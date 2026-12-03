@@ -181,9 +181,9 @@ class CheckTest {
         TestCheck check = testCheck();
         PluginConfig disabled = new PluginConfig(PluginConfig.DEFAULT_ALERT_FORMAT, 0, 1, 0.25, false,
                 Map.of("TestB", new CheckConfig(false, new TreeMap<>())));
-        check.data().applyConfig(disabled);
+        check.data().applyConfig(disabled, "");
         assertFalse(check.isEnabled());
-        check.data().applyConfig(PluginConfig.defaults());
+        check.data().applyConfig(PluginConfig.defaults(), "");
         assertTrue(check.isEnabled());
     }
 

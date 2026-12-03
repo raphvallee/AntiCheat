@@ -1,21 +1,22 @@
 package me.raph.anticheat.data;
 
 import me.raph.anticheat.check.CheckCategory;
-import org.bukkit.GameMode;
-import org.bukkit.entity.Player;
+import me.raph.anticheat.server.Probes;
 
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.function.LongSupplier;
 
 /**
  * Per-player exemptions. Lives inside {@link PlayerData}. The only place that decides whether a player is
  * exempt, so checks never duplicate this logic.
  *
  * <p>Thread safety: timed exemptions are stored atomically. Live states are snapshotted by
- * {@link #refresh(Player)}, which must run on the main thread (the move listener and the tick task call it),
- * so queries never touch Bukkit.
+ * {@link #refresh(Probes.LiveState)} on the main thread (the move listener and the tick task call it), so queries
+ * never touch Bukkit. Time comes from the player's {@link me.raph.anticheat.server.ServerView}, so a replay sees
+ * the same exemptions.
  */
 public final class ExemptionManager {
 
@@ -33,21 +34,50 @@ public final class ExemptionManager {
 
     private final AtomicIntegerArray movesLeft = new AtomicIntegerArray(ALL.length);
 
+    private final LongSupplier clock;
+
     /**
      * Bit set (by ordinal) of the live states seen at the last refresh.
      */
     private volatile int live;
 
     /**
+     * Uses the wall clock (tests).
+     */
+    public ExemptionManager() {
+        this(System::currentTimeMillis);
+    }
+
+    /**
+     * @param clock epoch millis, normally {@link me.raph.anticheat.server.ServerView#millis()}
+     */
+    public ExemptionManager(LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    /**
      * Exempts the player for {@code type} during {@code millis} from now. Never shortens an existing exemption.
      */
     public void exempt(ExemptType type, long millis) {
-        long until = System.currentTimeMillis() + millis;
-        expiry.accumulateAndGet(type.ordinal(), until, Math::max);
+        exemptUntil(type, clock.getAsLong() + millis);
+    }
+
+    /**
+     * Exempts the player for {@code type} until {@code untilMillis} (epoch). Never shortens an existing exemption.
+     */
+    public void exemptUntil(ExemptType type, long untilMillis) {
+        expiry.accumulateAndGet(type.ordinal(), untilMillis, Math::max);
     }
 
     public void exemptForMoves(ExemptType type, int moves, long maxMillis) {
-        exempt(type, maxMillis);
+        exemptForMovesUntil(type, moves, clock.getAsLong() + maxMillis);
+    }
+
+    /**
+     * Exempts the player for the next {@code moves} moves, at most until {@code untilMillis} (epoch).
+     */
+    public void exemptForMovesUntil(ExemptType type, int moves, long untilMillis) {
+        exemptUntil(type, untilMillis);
         movesLeft.accumulateAndGet(type.ordinal(), moves, Math::max);
     }
 
@@ -63,7 +93,7 @@ public final class ExemptionManager {
      * Whether the player is exempt for at least one of {@code types}.
      */
     public boolean isExempt(ExemptType... types) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         int liveBits = live;
         for (ExemptType type : types) {
             if (isExempt(type, now, liveBits)) {
@@ -86,7 +116,7 @@ public final class ExemptionManager {
     public boolean isExempt(CheckCategory category) {
         return switch (category) {
             case COMBAT -> {
-                long now = System.currentTimeMillis();
+                long now = clock.getAsLong();
                 int liveBits = live;
                 for (ExemptType type : COMBAT) {
                     if (isExempt(type, now, liveBits)) {
@@ -101,18 +131,17 @@ public final class ExemptionManager {
     }
 
     /**
-     * Snapshots the live states (game mode, flight, gliding, vehicle, swimming, riptide). Main thread only.
+     * Takes the live states (game mode, flight, gliding, vehicle, swimming, riptide). Main thread only.
      * Each active live state also refreshes its timed grace period.
      */
-    public void refresh(Player player) {
-        GameMode mode = player.getGameMode();
+    public void refresh(Probes.LiveState state) {
         int bits = 0;
-        bits |= liveBit(ExemptType.GAMEMODE, mode == GameMode.CREATIVE || mode == GameMode.SPECTATOR);
-        bits |= liveBit(ExemptType.FLIGHT, player.isFlying());
-        bits |= liveBit(ExemptType.ELYTRA, player.isGliding());
-        bits |= liveBit(ExemptType.VEHICLE, player.isInsideVehicle());
-        bits |= liveBit(ExemptType.SWIMMING, player.isSwimming());
-        bits |= liveBit(ExemptType.RIPTIDE, player.isRiptiding());
+        bits |= liveBit(ExemptType.GAMEMODE, state.creativeOrSpectator());
+        bits |= liveBit(ExemptType.FLIGHT, state.flying());
+        bits |= liveBit(ExemptType.ELYTRA, state.gliding());
+        bits |= liveBit(ExemptType.VEHICLE, state.insideVehicle());
+        bits |= liveBit(ExemptType.SWIMMING, state.swimming());
+        bits |= liveBit(ExemptType.RIPTIDE, state.riptiding());
         live = bits;
     }
 

@@ -163,7 +163,7 @@ public final class GuiManager {
             return false;
         }
         for (PlayerData data : players.all()) {
-            data.applyConfig(reloaded);
+            data.applyConfig(reloaded, config.yaml());
         }
         plugin.getSLF4JLogger().info("{} {} from the menu", viewer.getName(), what);
         refreshAll();

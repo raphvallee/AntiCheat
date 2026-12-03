@@ -4,6 +4,7 @@ import io.papermc.paper.event.entity.EntityKnockbackEvent;
 import me.raph.anticheat.data.ExemptType;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
+import me.raph.anticheat.server.ServerEvent;
 import me.raph.anticheat.util.MathUtil;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -13,12 +14,13 @@ import org.bukkit.event.player.*;
 import org.bukkit.util.Vector;
 
 /**
- * Sets timed exemptions for events that move the player without them asking for it.
+ * Sets timed exemptions for events that move the player without them asking for it. Each one goes through
+ * {@link PlayerData#apply(ServerEvent)}, with the absolute time it ends, so recordings replay it exactly.
  */
 public final class ExemptionListener implements Listener {
 
-    static final int TELEPORT_MOVES = 3;
-    static final long TELEPORT_MAX_MS = 1000L;
+    static final int TELEPORT_MOVES = PlayerData.TELEPORT_MOVES;
+    static final long TELEPORT_MAX_MS = PlayerData.TELEPORT_MAX_MS;
     static final long VELOCITY_MIN_MS = 250L;
     static final long VELOCITY_MAX_MS = 3000L;
     private static final long GAMEMODE_MS = 1000L;
@@ -97,7 +99,8 @@ public final class ExemptionListener implements Listener {
     private void exemptTeleport(Player player) {
         PlayerData data = dataManager.get(player);
         if (data != null) {
-            data.exemptions().exemptForMoves(ExemptType.TELEPORT, TELEPORT_MOVES, TELEPORT_MAX_MS);
+            data.apply(new ServerEvent.ExemptMoves(ExemptType.TELEPORT, TELEPORT_MOVES,
+                    System.currentTimeMillis() + TELEPORT_MAX_MS));
         }
     }
 
@@ -109,7 +112,7 @@ public final class ExemptionListener implements Listener {
     private void exempt(Player player, ExemptType type, long millis) {
         PlayerData data = dataManager.get(player);
         if (data != null) {
-            data.exemptions().exempt(type, millis);
+            data.apply(new ServerEvent.Exempt(type, System.currentTimeMillis() + millis));
         }
     }
 }
