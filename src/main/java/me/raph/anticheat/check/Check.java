@@ -69,7 +69,7 @@ public abstract class Check {
         return info.name() + info.type();
     }
 
-    private static CheckInfo infoOf(Class<?> type) {
+    static CheckInfo infoOf(Class<?> type) {
         CheckInfo annotation = type.getAnnotation(CheckInfo.class);
         if (annotation == null) {
             throw new IllegalStateException(type.getName() + " is missing the @CheckInfo annotation");

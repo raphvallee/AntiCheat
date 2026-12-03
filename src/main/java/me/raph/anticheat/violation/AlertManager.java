@@ -88,6 +88,13 @@ public final class AlertManager {
     }
 
     /**
+     * Whether {@code staff} has alerts on. Says nothing about the permission.
+     */
+    public boolean isEnabled(UUID staff) {
+        return !alertsOff.contains(staff);
+    }
+
+    /**
      * Drops the rate limit state of a player who left.
      */
     public void forget(UUID player) {

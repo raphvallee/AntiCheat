@@ -21,6 +21,7 @@ import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
+import me.raph.anticheat.gui.GuiManager;
 import me.raph.anticheat.integration.grim.GrimStatus;
 import me.raph.anticheat.violation.AlertManager;
 import net.kyori.adventure.text.Component;
@@ -44,6 +45,8 @@ import java.util.function.Supplier;
  *
  * <pre>
  * /ac                             help
+ * /ac gui                         control panel menu
+ * /ac checks                      menu to turn checks on and off
  * /ac alerts                      toggle your alerts
  * /ac bypass                      toggle never being punished (anticheat.bypass)
  * /ac info &lt;player&gt;               VL, buffer and state of every check
@@ -72,13 +75,15 @@ public final class AntiCheatCommand {
     private final PlayerDataManager dataManager;
     private final AlertManager alerts;
     private final ConfigManager config;
+    private final GuiManager gui;
     private final Supplier<GrimStatus> grim;
 
-    public AntiCheatCommand(PlayerDataManager dataManager, AlertManager alerts, ConfigManager config,
+    public AntiCheatCommand(PlayerDataManager dataManager, AlertManager alerts, ConfigManager config, GuiManager gui,
                             Supplier<GrimStatus> grim) {
         this.dataManager = dataManager;
         this.alerts = alerts;
         this.config = config;
+        this.gui = gui;
         this.grim = grim;
     }
 
@@ -155,6 +160,12 @@ public final class AntiCheatCommand {
                        .then(Commands.literal("bypass")
                                      .requires(source -> source.getSender().hasPermission(Permissions.BYPASS))
                                      .executes(ctx -> bypass(ctx.getSource().getSender())))
+                       .then(Commands.literal("gui")
+                                     .requires(source -> source.getSender().hasPermission(PERMISSION))
+                                     .executes(ctx -> openGui(ctx.getSource().getSender(), false)))
+                       .then(Commands.literal("checks")
+                                     .requires(source -> source.getSender().hasPermission(PERMISSION))
+                                     .executes(ctx -> openGui(ctx.getSource().getSender(), true)))
                        .then(Commands.literal("alerts")
                                      .requires(source -> source.getSender().hasPermission(PERMISSION))
                                      .executes(ctx -> alerts(ctx.getSource().getSender())))
@@ -202,6 +213,8 @@ public final class AntiCheatCommand {
         if (!sender.hasPermission(PERMISSION)) {
             return Command.SINGLE_SUCCESS;
         }
+        helpLine(sender, "/ac gui", "Open the control panel");
+        helpLine(sender, "/ac checks", "Turn checks on and off in a menu");
         helpLine(sender, "/ac alerts", "Toggle your own alerts");
         helpLine(sender, "/ac info <player>", "VL, buffer and state of every check");
         if (sender.hasPermission(Permissions.DEBUG)) {
@@ -230,6 +243,22 @@ public final class AntiCheatCommand {
         if (status.causedByReload()) {
             sender.sendMessage(Component.text(" A server reload caused this. Restart the server, and use restarts"
                     + " instead of /reload while Grim is installed.", NamedTextColor.RED));
+        }
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * {@code /ac gui} and {@code /ac checks}: the control panel, or its check list straight away.
+     */
+    private int openGui(CommandSender sender, boolean checks) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(Component.text("Only players can open the menu.", NamedTextColor.RED));
+            return 0;
+        }
+        if (checks) {
+            gui.openChecks(player);
+        } else {
+            gui.openMain(player);
         }
         return Command.SINGLE_SUCCESS;
     }
