@@ -10,6 +10,7 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * The player's inventory as the client sees it: held slot, open window and the content of their own inventory as
@@ -52,7 +53,7 @@ public final class ClientInventory {
      * Window slot of an inventory index as used by the "set player inventory" packet (0 to 8 hotbar, 9 to 35 main,
      * 36 to 39 armor feet to head, 40 off hand). -1 when out of range.
      */
-    static int windowSlot(int inventoryIndex) {
+    public static int windowSlot(int inventoryIndex) {
         if (inventoryIndex >= 0 && inventoryIndex <= 8) {
             return HOTBAR_START + inventoryIndex;
         }
@@ -160,20 +161,12 @@ public final class ClientInventory {
     /**
      * Starts from the server inventory, for a player whose inventory packets were sent before the anticheat saw
      * them (plugin reload). Packets captured later override it.
+     *
+     * @param items items by window slot
      */
-    void seed(org.bukkit.inventory.@Nullable PlayerInventory inventory) {
-        if (inventory == null) {
-            return;
-        }
-        for (int index = 0; index <= 40; index++) {
-            org.bukkit.inventory.ItemStack item = inventory.getItem(index);
-            if (item != null && !item.getType().isAir()) {
-                try {
-                    put(windowSlot(index), SpigotConversionUtil.fromBukkitItemStack(item));
-                } catch (RuntimeException ignored) {
-                    // Unconvertible item: the slot stays empty until the server sends it.
-                }
-            }
+    void seed(Map<Integer, ItemStack> items) {
+        for (Map.Entry<Integer, ItemStack> entry : items.entrySet()) {
+            put(entry.getKey(), entry.getValue());
         }
     }
 

@@ -11,8 +11,16 @@ import me.raph.anticheat.network.IntegrationInput;
 import me.raph.anticheat.network.PacketInbox;
 import me.raph.anticheat.network.PacketInput;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.server.Answers;
+import me.raph.anticheat.server.Outcome;
+import me.raph.anticheat.server.ServerEvent;
+import me.raph.anticheat.server.Step;
+import me.raph.anticheat.server.TraceSink;
 import me.raph.anticheat.update.TransactionUpdate;
 import me.raph.anticheat.update.Vec3;
+import org.bukkit.Location;
+import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.slf4j.Logger;
 
 import java.util.function.Supplier;
@@ -38,6 +46,9 @@ import java.util.function.Supplier;
  *
  * <p>Runs at the start of the tick, before {@link PlayerDataManager#tick()}. The server handles packets between
  * ticks, so by then the world and player state read while building updates already include these packets.
+ *
+ * <p>A drain is {@link #process} for each input, then {@link #finishDrain}: a replay calls the same two with the
+ * recorded inputs.
  */
 public final class PacketInputDispatcher {
 
@@ -66,6 +77,7 @@ public final class PacketInputDispatcher {
     }
 
     private void drain(PlayerData data) {
+        data.beginStep(Step.DRAIN);
         PacketInbox inbox = data.inbox();
         // Bounded: inputs that arrive while draining wait for the next tick, so a flood cannot stall this one.
         int budget = inbox.size();
@@ -74,22 +86,46 @@ public final class PacketInputDispatcher {
             if (received == null) {
                 break;
             }
-            try {
-                dispatch(data, received.input(), received.nanoTime());
-            } catch (RuntimeException e) {
-                // Checks are already isolated by PlayerData, so this is tracker or listener code. Start again from
-                // a clean baseline rather than measuring the next move against a half updated state.
-                data.movement().requestResync();
-                logger.error("Failed to process {} for {}", received.input().getClass().getSimpleName(),
-                        data.name(), e);
-            }
-            applySetback(data);
+            process(data, received.input(), received.nanoTime());
         }
         if (inbox.clearIfOverflowed()) {
-            recoverLostPackets(data);
+            data.apply(new ServerEvent.LostPackets());
+            logger.warn("Dropped packets of {}: more than {} were waiting at once", data.name(), inbox.capacity());
+        }
+        finishDrain(data);
+    }
+
+    /**
+     * Processes one input taken from the inbox, then carries out the setback a check asked for. Main thread only.
+     *
+     * @param nanoTime {@link System#nanoTime()} when the input was captured
+     */
+    public void process(PlayerData data, PacketInput input, long nanoTime) {
+        TraceSink sink = data.server().sink();
+        if (sink != null) {
+            sink.input(input, nanoTime);
+        }
+        try {
+            dispatch(data, input, nanoTime);
+        } catch (RuntimeException e) {
+            // Checks are already isolated by PlayerData, so this is tracker or listener code. Start again from
+            // a clean baseline rather than measuring the next move against a half updated state.
+            data.movement().requestResync();
+            logger.error("Failed to process {} for {}", input.getClass().getSimpleName(), data.name(), e);
+        }
+        applySetback(data);
+    }
+
+    /**
+     * End of a drain. Main thread only.
+     */
+    public void finishDrain(PlayerData data) {
+        if (data.isRemoved()) {
+            return;
         }
         // A passenger sends no position, so the move after dismounting starts from wherever the player lands.
-        if (data.player().isInsideVehicle()) {
+        Player player = data.player();
+        if (data.server().answer(Answers.IN_VEHICLE, player::isInsideVehicle)) {
             data.movement().requestResync();
         }
     }
@@ -157,8 +193,7 @@ public final class PacketInputDispatcher {
             data.movement().requestResync();
         }
         // The teleport event fired a round trip ago: exempt the first moves after the client actually arrived.
-        data.exemptions().exemptForMoves(ExemptType.TELEPORT,
-                ExemptionListener.TELEPORT_MOVES, ExemptionListener.TELEPORT_MAX_MS);
+        data.exemptions().exemptForMoves(ExemptType.TELEPORT, PlayerData.TELEPORT_MOVES, PlayerData.TELEPORT_MAX_MS);
     }
 
     private void pong(PlayerData data, ClientPacket.Pong pong, long nanoTime) {
@@ -198,22 +233,25 @@ public final class PacketInputDispatcher {
             return;
         }
         boolean allowed = config.get().framework().setbacks() && !data.isBypassing();
-        String reason = data.setbacks().apply(data.player(), allowed);
+        Player player = data.player();
+        String reason = data.setbacks().apply(allowed,
+                target -> data.server().answer(Answers.SETBACK, () -> teleport(player, target)));
         if (reason != null) {
+            data.outcome(new Outcome(Outcome.Kind.SETBACK, "", 0.0, reason, data.server().millis()));
             logger.debug("Set back {} ({})", data.name(), reason);
         }
     }
 
     /**
-     * The inbox overflowed, so some packets are gone: a move, a teleport, a transaction or a chunk may be missing.
+     * Teleports the player back, unless they ride something.
      */
-    private void recoverLostPackets(PlayerData data) {
-        data.teleports().reset();
-        data.movement().requestResync();
-        data.clientState().reset();
-        data.exemptions().exemptForMoves(ExemptType.RESYNC,
-                ExemptionListener.TELEPORT_MOVES, ExemptionListener.TELEPORT_MAX_MS);
-        logger.warn("Dropped packets of {}: more than {} were waiting at once", data.name(),
-                data.inbox().capacity());
+    private static boolean teleport(Player player, Vec3 target) {
+        if (player.isInsideVehicle()) {
+            return false;
+        }
+        Location location = player.getLocation();
+        location.set(target.x(), target.y(), target.z());
+        player.teleport(location, PlayerTeleportEvent.TeleportCause.PLUGIN);
+        return true;
     }
 }

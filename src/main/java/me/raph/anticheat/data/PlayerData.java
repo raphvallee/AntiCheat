@@ -29,6 +29,15 @@ import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.network.PacketInbox;
 import me.raph.anticheat.network.PlayerConnection;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.server.Answers;
+import me.raph.anticheat.server.BukkitProbes;
+import me.raph.anticheat.server.BukkitServerView;
+import me.raph.anticheat.server.Outcome;
+import me.raph.anticheat.server.Probes;
+import me.raph.anticheat.server.ServerEvent;
+import me.raph.anticheat.server.ServerView;
+import me.raph.anticheat.server.Step;
+import me.raph.anticheat.server.TraceSink;
 import me.raph.anticheat.update.AttackUpdate;
 import me.raph.anticheat.update.ClientTickUpdate;
 import me.raph.anticheat.update.MoveUpdate;
@@ -68,22 +77,35 @@ import java.util.function.Supplier;
  *
  * <p>The {@code handleX} methods are the only way updates reach checks. Each check runs inside its own
  * try/catch: a check that throws is logged once and turned off for this player, the others keep running.
+ *
+ * <p>Nothing here reads Bukkit directly: every server read goes through {@link #server()}, and every change from
+ * outside the packets through {@link #apply(ServerEvent)}, so a recording of the player can be replayed without a
+ * server.
  */
 public final class PlayerData {
 
     public static final UUID CONSOLE = new UUID(0L, 0L);
+    /**
+     * Moves exempt after a teleport or a resync.
+     */
+    public static final int TELEPORT_MOVES = 3;
+    /**
+     * Longest exemption after a teleport or a resync, whatever the moves.
+     */
+    public static final long TELEPORT_MAX_MS = 1000L;
     private final Player player;
     private final UUID uuid;
     private final String name;
     private final Plugin plugin;
     private final Supplier<PluginConfig> config;
     private final Consumer<Violation> violationSink;
-    private final MovementTracker movement;
+    private final MovementTracker movement = new MovementTracker();
     private final CombatTracker combat = new CombatTracker();
     private final TeleportTracker teleports = new TeleportTracker();
     private final RotationTracker rotations = new RotationTracker();
     private final ClientTickTracker clientTicks = new ClientTickTracker();
-    private final ExemptionManager exemptions = new ExemptionManager();
+    private final ServerView server;
+    private final ExemptionManager exemptions;
     private final SetbackManager setbacks = new SetbackManager();
     /**
      * The only part of this object the Netty thread touches.
@@ -95,6 +117,7 @@ public final class PlayerData {
     private final ClientWorld world;
     private final ClientInventory inventory;
     private final ClientStateProcessor clientState;
+    private final Probes.JoinState joinState;
     private final List<Check> checks;
     private final List<MovementHandler> movementHandlers;
     private final List<CombatHandler> combatHandlers;
@@ -119,6 +142,10 @@ public final class PlayerData {
      * Whether the Grim bridge reads Grim's prediction engine. Set by {@link PlayerDataManager}.
      */
     private volatile boolean predictionAvailable;
+    /**
+     * Checks whose buffer is at or above the near miss ratio, so a near miss is reported once per climb.
+     */
+    private final Set<String> nearMiss = new HashSet<>();
 
     /**
      * @param player        the player
@@ -137,20 +164,36 @@ public final class PlayerData {
      */
     public PlayerData(Player player, Plugin plugin, Supplier<PluginConfig> config,
                       Consumer<Violation> violationSink, CheckRegistry registry, PlayerConnection connection) {
+        this(player, plugin, config, violationSink, registry, connection, new BukkitServerView());
+    }
+
+    /**
+     * @param player     the player; only read through {@code server}
+     * @param connection the player's network side, which may already hold packets captured before the join
+     * @param server     every server read and the clock: {@link BukkitServerView} live, a recorded one in replay.
+     *                   Its {@linkplain ServerView#sink() sink} must be set before this constructor runs for the
+     *                   join to be recorded
+     */
+    public PlayerData(Player player, Plugin plugin, Supplier<PluginConfig> config,
+                      Consumer<Violation> violationSink, CheckRegistry registry, PlayerConnection connection,
+                      ServerView server) {
         this.player = Objects.requireNonNull(player, "player");
         this.uuid = player.getUniqueId();
         this.name = player.getName();
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.config = Objects.requireNonNull(config, "config");
         this.violationSink = Objects.requireNonNull(violationSink, "violationSink");
-        this.movement = new MovementTracker(player);
+        this.server = Objects.requireNonNull(server, "server");
+        this.exemptions = new ExemptionManager(server::millis);
         this.connection = Objects.requireNonNull(connection, "connection");
         this.latency = new TransactionTracker(connection, plugin.getSLF4JLogger());
-        this.self = new ClientPlayer(latency, player);
-        this.entities = new ClientEntities(latency, player::getWorld);
-        this.world = new ClientWorld(latency, player::getWorld);
-        this.inventory = new ClientInventory(latency, heldSlot(player));
-        this.clientState = new ClientStateProcessor(latency, self, entities, world, inventory, this::handleVelocity);
+        this.joinState = server.answer(Answers.JOIN, () -> BukkitProbes.join(player));
+        this.self = new ClientPlayer(latency, player, server, joinState);
+        this.entities = new ClientEntities(latency, server, player);
+        this.world = new ClientWorld(latency, server, player);
+        this.inventory = new ClientInventory(latency, joinState.heldSlot());
+        this.clientState = new ClientStateProcessor(latency, server, self, entities, world, inventory,
+                this::handleVelocity);
 
         this.checks = registry.create(this);
         this.movementHandlers = handlers(checks, MovementHandler.class);
@@ -163,11 +206,6 @@ public final class PlayerData {
         this.velocityHandlers = handlers(checks, VelocityHandler.class);
         this.transactionHandlers = handlers(checks, TransactionHandler.class);
         this.predictionHandlers = handlers(checks, PredictionHandler.class);
-    }
-
-    private static int heldSlot(Player player) {
-        org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
-        return inventory == null ? 0 : inventory.getHeldItemSlot();
     }
 
     private static <H> List<H> handlers(List<Check> checks, Class<H> type) {
@@ -204,6 +242,8 @@ public final class PlayerData {
      * Calls {@code call} on every active handler, each in its own try/catch.
      */
     private <H> void dispatch(List<H> handlers, Consumer<H> call) {
+        TraceSink sink = server.sink();
+        boolean nearMisses = sink != null && sink.wantsNearMisses();
         for (H handler : handlers) {
             Check check = (Check) handler;
             if (removed) {
@@ -217,6 +257,28 @@ public final class PlayerData {
             } catch (Throwable t) {
                 fail(check, t);
             }
+            if (nearMisses) {
+                checkNearMiss(sink, check);
+            }
+        }
+    }
+
+    /**
+     * Reports a near miss when {@code check}'s buffer climbs to {@link Outcome#NEAR_MISS_RATIO} of its max.
+     */
+    private void checkNearMiss(TraceSink sink, Check check) {
+        double max = check.info().maxBuffer();
+        if (max <= 0.0) {
+            return;
+        }
+        if (check.buffer() >= max * Outcome.NEAR_MISS_RATIO) {
+            if (nearMiss.add(check.id())) {
+                sink.outcome(new Outcome(Outcome.Kind.NEAR_MISS, check.id(), check.buffer(),
+                        String.format(java.util.Locale.ROOT, "buffer %.2f of %.2f", check.buffer(), max),
+                        server.millis()));
+            }
+        } else {
+            nearMiss.remove(check.id());
         }
     }
 
@@ -291,6 +353,7 @@ public final class PlayerData {
             throw error;
         }
         check.markFailed();
+        outcome(new Outcome(Outcome.Kind.CHECK_FAILURE, check.id(), 0.0, String.valueOf(t), server.millis()));
         plugin.getSLF4JLogger().error("Check {} threw an exception for {}, it is now disabled for this player",
                 check.id(), name, t);
     }
@@ -302,7 +365,28 @@ public final class PlayerData {
         if (removed) {
             return;
         }
+        outcome(new Outcome(Outcome.Kind.FLAG, violation.checkId(), violation.vl(), violation.debug(),
+                violation.timestamp()));
         violationSink.accept(violation);
+    }
+
+    /**
+     * Called by {@link Check#flag(String)} when the player was exempt: no violation, but a recording notes it.
+     */
+    public void reportSuppressedFlag(Check check, String debug) {
+        if (!removed) {
+            outcome(new Outcome(Outcome.Kind.SUPPRESSED, check.id(), check.vl(), debug, server.millis()));
+        }
+    }
+
+    /**
+     * Passes something held against the player to the recording, if any.
+     */
+    public void outcome(Outcome outcome) {
+        TraceSink sink = server.sink();
+        if (sink != null) {
+            sink.outcome(outcome);
+        }
     }
 
     /**
@@ -429,7 +513,7 @@ public final class PlayerData {
      */
     public void refreshPermissions() {
         if (bypassing && !player.hasPermission(Permissions.BYPASS)) {
-            bypassing = false;
+            apply(new ServerEvent.Bypass(false));
             player.sendMessage(Component.text("Bypass disabled: you no longer have " + Permissions.BYPASS + ".",
                     NamedTextColor.YELLOW));
         }
@@ -462,15 +546,28 @@ public final class PlayerData {
 
     /**
      * Applies a reloaded config to the existing checks without recreating them.
+     *
+     * @param yaml the whole {@code config.yml} it was loaded from, for recordings
      */
-    public void applyConfig(PluginConfig newConfig) {
+    public void applyConfig(PluginConfig newConfig, String yaml) {
+        TraceSink sink = server.sink();
+        if (sink != null) {
+            sink.event(new ServerEvent.Config(yaml));
+        }
+        applyConfigNow(newConfig);
+    }
+
+    /**
+     * Framework internal: {@link #applyConfig(PluginConfig, String)} without recording it.
+     */
+    public void applyConfigNow(PluginConfig newConfig) {
         for (Check check : checks) {
             check.setEnabled(newConfig.check(check.id()).enabled());
         }
     }
 
     /**
-     * Decays the VL of every check.
+     * Decays the VL of every check. Called through {@link ServerEvent.Decay}.
      */
     public void decay(double amount) {
         for (Check check : checks) {
@@ -496,6 +593,13 @@ public final class PlayerData {
     }
 
     public void setBypassing(boolean bypassing) {
+        apply(new ServerEvent.Bypass(bypassing));
+    }
+
+    /**
+     * Framework internal: {@link #setBypassing(boolean)} without recording it.
+     */
+    public void setBypassingNow(boolean bypassing) {
         this.bypassing = bypassing;
     }
 
@@ -513,7 +617,88 @@ public final class PlayerData {
      * Framework internal: set by {@link PlayerDataManager} when the Grim bridge starts or stops.
      */
     public void setPredictionAvailable(boolean available) {
+        apply(new ServerEvent.Prediction(available));
+    }
+
+    /**
+     * Framework internal: {@link #setPredictionAvailable(boolean)} without recording it.
+     */
+    public void setPredictionAvailableNow(boolean available) {
         this.predictionAvailable = available;
+    }
+
+    // ---------------------------------------------------------------- server
+
+    /**
+     * Every server read and the clock. Pipeline code must read Bukkit through it only, see {@link ServerView}.
+     */
+    public ServerView server() {
+        return server;
+    }
+
+    /**
+     * The player as they were when this data was created.
+     */
+    public Probes.JoinState joinState() {
+        return joinState;
+    }
+
+    /**
+     * Starts a step: freezes the clock of {@link #server()}. Main thread only.
+     */
+    public void beginStep(Step step) {
+        server.step(step);
+    }
+
+    /**
+     * Applies a change that comes from outside the packets (Bukkit event, command, timer), recording it first when
+     * the player is recorded. Main thread only.
+     */
+    public void apply(ServerEvent event) {
+        TraceSink sink = server.sink();
+        if (sink != null) {
+            sink.event(event);
+        }
+        event.applyTo(this);
+    }
+
+    /**
+     * Live states for exemptions (game mode, flight, gliding, vehicle, swimming, riptide), as the server knows them.
+     */
+    public Probes.LiveState liveState() {
+        return server.answer(Answers.LIVE, () -> BukkitProbes.live(player));
+    }
+
+    /**
+     * Second half of creating the data, shared with replays: seeds the client view and starts the join exemption.
+     * Main thread only.
+     *
+     * @param joinExemptMillis how long the player is exempt after joining
+     */
+    public void join(long joinExemptMillis) {
+        clientState.initialize(joinState);
+        refreshPermissions();
+        exemptions.refresh(liveState());
+        exemptions.exempt(ExemptType.JOIN, joinExemptMillis);
+    }
+
+    /**
+     * The server tick: refreshes live exemptions, then runs the tick handlers. Main thread only.
+     */
+    public void serverTick() {
+        exemptions.refresh(liveState());
+        handleTick();
+    }
+
+    /**
+     * The inbox overflowed, so some packets are gone: a move, a teleport, a transaction or a chunk may be missing.
+     * Starts again from a clean baseline. Called through {@link ServerEvent.LostPackets}.
+     */
+    public void recoverLostPackets() {
+        teleports.reset();
+        movement.requestResync();
+        clientState.reset();
+        exemptions.exemptForMoves(ExemptType.RESYNC, TELEPORT_MOVES, TELEPORT_MAX_MS);
     }
 
     public Player player() {

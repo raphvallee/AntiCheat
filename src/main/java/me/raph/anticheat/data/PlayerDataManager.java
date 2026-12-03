@@ -6,6 +6,11 @@ import me.raph.anticheat.config.FrameworkConfig;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.network.PlayerConnection;
+import me.raph.anticheat.server.BukkitServerView;
+import me.raph.anticheat.server.Outcome;
+import me.raph.anticheat.server.ServerEvent;
+import me.raph.anticheat.server.Step;
+import me.raph.anticheat.server.TraceSink;
 import me.raph.anticheat.violation.Violation;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
@@ -41,6 +46,7 @@ public final class PlayerDataManager {
     private final LongSupplier clock;
     private final ConnectionManager connections;
     private volatile boolean predictionAvailable;
+    private volatile JoinHook joinHook = JoinHook.NONE;
 
     private int secondsSinceDecay;
 
@@ -75,12 +81,13 @@ public final class PlayerDataManager {
     public PlayerData create(Player player) {
         PlayerConnection connection = connections.attach(player);
         connection.setEntityId(player.getEntityId());
-        PlayerData data = new PlayerData(player, plugin, config, violationSink, registry, connection);
+        BukkitServerView server = new BukkitServerView();
+        // Before the data exists, so a recording starts with the join itself.
+        server.setSink(joinHook.sinkFor(player));
+        server.step(Step.JOIN);
+        PlayerData data = new PlayerData(player, plugin, config, violationSink, registry, connection, server);
         data.setPredictionAvailable(predictionAvailable);
-        data.clientState().initialize(player);
-        data.refreshPermissions();
-        data.exemptions().refresh(player);
-        data.exemptions().exempt(ExemptType.JOIN, JOIN_EXEMPT_MS);
+        data.join(JOIN_EXEMPT_MS);
         restoreVl(data);
         PlayerData previous = players.put(player.getUniqueId(), data);
         if (previous != null) {
@@ -116,7 +123,7 @@ public final class PlayerDataManager {
         for (Map.Entry<String, Double> entry : saved.vl().entrySet()) {
             Check check = data.check(entry.getKey());
             if (check != null) {
-                check.restoreVl(entry.getValue() - decayed);
+                data.apply(new ServerEvent.RestoreVl(check.id(), entry.getValue() - decayed));
             }
         }
     }
@@ -187,8 +194,8 @@ public final class PlayerDataManager {
      */
     public void tick() {
         for (PlayerData data : players.values()) {
-            data.exemptions().refresh(data.player());
-            data.handleTick();
+            data.beginStep(Step.TICK);
+            data.serverTick();
         }
     }
 
@@ -207,7 +214,7 @@ public final class PlayerDataManager {
         for (PlayerData data : players.values()) {
             data.refreshPermissions();
             if (decay) {
-                data.decay(current.decayAmount());
+                data.apply(new ServerEvent.Decay(current.decayAmount()));
             }
             if (timeout > 0L && data.latency().oldestPendingNanos(now) > timeout) {
                 timedOut.add(data);
@@ -219,6 +226,7 @@ public final class PlayerDataManager {
         for (PlayerData data : timedOut) {
             plugin.getSLF4JLogger().warn("Kicking {}: no answer to a transaction for {} seconds", data.name(),
                     framework.transactionTimeoutSeconds());
+            data.outcome(new Outcome(Outcome.Kind.KICK, "", 0.0, "transaction timeout", System.currentTimeMillis()));
             data.player().kick(Component.text(framework.timeoutKickMessage()));
         }
     }
@@ -234,6 +242,27 @@ public final class PlayerDataManager {
 
     public ConnectionManager connections() {
         return connections;
+    }
+
+    /**
+     * Decides, for each player whose data is created from now on, whether a recording starts with their join.
+     */
+    public void setJoinHook(JoinHook hook) {
+        this.joinHook = hook == null ? JoinHook.NONE : hook;
+    }
+
+    /**
+     * Called as a player's data is created, before anything is read about them.
+     */
+    @FunctionalInterface
+    public interface JoinHook {
+
+        JoinHook NONE = player -> null;
+
+        /**
+         * Where the player's trace goes, {@code null} to not record them.
+         */
+        @Nullable TraceSink sinkFor(Player player);
     }
 
     void pruneSavedVl(PluginConfig current) {
