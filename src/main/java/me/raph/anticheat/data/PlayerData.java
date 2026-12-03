@@ -7,6 +7,7 @@ import me.raph.anticheat.check.handler.ClientPacketHandler;
 import me.raph.anticheat.check.handler.ClientTickHandler;
 import me.raph.anticheat.check.handler.CombatHandler;
 import me.raph.anticheat.check.handler.MovementHandler;
+import me.raph.anticheat.check.handler.PredictionHandler;
 import me.raph.anticheat.check.handler.RotationHandler;
 import me.raph.anticheat.check.handler.ServerPacketHandler;
 import me.raph.anticheat.check.handler.TickHandler;
@@ -31,6 +32,7 @@ import me.raph.anticheat.network.ServerPacket;
 import me.raph.anticheat.update.AttackUpdate;
 import me.raph.anticheat.update.ClientTickUpdate;
 import me.raph.anticheat.update.MoveUpdate;
+import me.raph.anticheat.update.PredictionUpdate;
 import me.raph.anticheat.update.RotationUpdate;
 import me.raph.anticheat.update.TransactionUpdate;
 import me.raph.anticheat.update.VelocityUpdate;
@@ -103,6 +105,7 @@ public final class PlayerData {
     private final List<ClientTickHandler> clientTickHandlers;
     private final List<VelocityHandler> velocityHandlers;
     private final List<TransactionHandler> transactionHandlers;
+    private final List<PredictionHandler> predictionHandlers;
     /**
      * Viewer to the ids of the checks they are debugging on this player.
      */
@@ -112,6 +115,10 @@ public final class PlayerData {
      */
     private volatile boolean bypassing;
     private volatile boolean removed;
+    /**
+     * Whether the Grim bridge reads Grim's prediction engine. Set by {@link PlayerDataManager}.
+     */
+    private volatile boolean predictionAvailable;
 
     /**
      * @param player        the player
@@ -155,6 +162,7 @@ public final class PlayerData {
         this.clientTickHandlers = handlers(checks, ClientTickHandler.class);
         this.velocityHandlers = handlers(checks, VelocityHandler.class);
         this.transactionHandlers = handlers(checks, TransactionHandler.class);
+        this.predictionHandlers = handlers(checks, PredictionHandler.class);
     }
 
     private static int heldSlot(Player player) {
@@ -265,6 +273,15 @@ public final class PlayerData {
 
     public void handleTransaction(TransactionUpdate update) {
         dispatch(transactionHandlers, handler -> handler.handleTransaction(update));
+    }
+
+    /**
+     * Sends a simulated move to every active {@link PredictionHandler}.
+     */
+    public void handlePrediction(PredictionUpdate update) {
+        if (!predictionHandlers.isEmpty()) {
+            dispatch(predictionHandlers, handler -> handler.handlePrediction(update));
+        }
     }
 
     // ---------------------------------------------------------------- violations and debug
@@ -480,6 +497,23 @@ public final class PlayerData {
 
     public void setBypassing(boolean bypassing) {
         this.bypassing = bypassing;
+    }
+
+    /**
+     * Whether a prediction engine reports this player's movement ({@link PredictionHandler} is called): the Grim
+     * bridge runs (the supported GrimAC release is installed) and {@code framework.grim.enabled} is on. Checks that
+     * can use either Grim's simulation or their own delta based logic read this to pick one. Even when {@code true},
+     * Grim skips some moves (players it exempts, some vehicles), so a missing update is not a flag.
+     */
+    public boolean hasPrediction() {
+        return predictionAvailable && config.get().framework().grim().enabled();
+    }
+
+    /**
+     * Framework internal: set by {@link PlayerDataManager} when the Grim bridge starts or stops.
+     */
+    public void setPredictionAvailable(boolean available) {
+        this.predictionAvailable = available;
     }
 
     public Player player() {

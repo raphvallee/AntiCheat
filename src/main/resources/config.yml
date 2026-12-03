@@ -59,6 +59,11 @@ framework:
     # client stops answering to hide what it does. 0 disables.
     seconds: 60
     kick-message: "Timed out"
+  # Optional bridge to Grim. Only with the supported GrimAC release (2.3.74, the official Modrinth build): any
+  # other Grim build, or no Grim, and this section does nothing. Grim keeps all its own checks and setbacks.
+  grim:
+    # Read Grim's movement simulation (every move it predicts) for this plugin's PredictionHandler checks.
+    enabled: true
 
 logging:
   # Append every violation to plugins/AntiCheat/violations.log

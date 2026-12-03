@@ -20,6 +20,8 @@ What the framework gives every check, with no listener to write:
 - Central exemptions, per check VL and buffers, alerts, punishments, logs and a live `/ac debug`.
 
 There is no movement simulation (prediction engine) on purpose: checks reason on the packets and the client view.
+With [Grim](https://github.com/GrimAnticheat/Grim) installed, the plugin runs alongside it and an optional bridge passes
+Grim's movement simulation to checks (see [Grim](#grim-optional)).
 
 See [docs/writing-checks.md](docs/writing-checks.md) to write a check, and [ARCHITECTURE.md](ARCHITECTURE.md) for
 the design rules every contribution must follow.
@@ -35,8 +37,9 @@ The plugin jar is written to `build/libs/AntiCheat-<version>.jar`. The build als
 
 Requirements: nothing to install. Gradle downloads a Java 25 toolchain if none is found.
 
-On a server, the plugin needs [PacketEvents](https://modrinth.com/plugin/packetevents) 2.14.0 or newer
-installed as a plugin (it is not shaded).
+Ignore the `-plain` jar next to it, it is not for servers. The plugin jar bundles
+[PacketEvents](https://github.com/retrooper/packetevents) 2.14.0, relocated, so a server installs nothing else and
+the PacketEvents version other plugins use never matters. GrimAC is optional (see [Grim](#grim-optional)).
 
 ## Run a test server
 
@@ -44,8 +47,7 @@ installed as a plugin (it is not shaded).
 ./gradlew runServer
 ```
 
-This downloads Paper 26.3 and PacketEvents, starts it in `run/` with the plugin installed and the EULA
-accepted.
+This downloads Paper 26.3, starts it in `run/` with the plugin installed and the EULA accepted.
 Join on `localhost:25565`, then `op` yourself from the console.
 
 Useful in game:
@@ -64,6 +66,7 @@ Useful in game:
 | `/ac debug <player> off`             | Stop debugging that player                                         |
 | `/ac debug`                          | List who you are debugging, with stop buttons                      |
 | `/ac debug stop-all`                 | Stop all your debug streams                                        |
+| `/ac status`                         | State of the Grim integration (active, limited, off) and why       |
 | `/ac reload`                         | Re-read `config.yml` and update enabled flags without rejoining    |
 
 `/ac` is a Brigadier command: tab shows every check with its description, `<player>` accepts selectors
@@ -140,12 +143,40 @@ framework:
     seconds: 60               # kick clients that stop answering transactions, 0 disables
 ```
 
+## Grim (optional)
+
+The plugin works in parallel with [Grim](https://github.com/GrimAnticheat/Grim): Grim keeps all its checks, flags
+and setbacks, and this plugin adds checks Grim does not have. With the supported GrimAC release installed (soft
+dependency), the plugin also reads Grim's movement simulation of every move (actual and predicted movement,
+velocity, what the movement was made of, on ground and pose state) and hands it to `PredictionHandler` checks.
+
+- Supported: GrimAC **2.3.74**, the official build from Modrinth (version and SHA-512 are checked). Any other
+  build, including Grim's dev builds, leaves the bridge off with a console warning: the rest of the plugin runs as
+  usual, `PredictionHandler` checks receive nothing.
+- The bridge never cancels or changes anything of Grim's.
+- **Do not `/reload` with Grim installed: restart instead.** Grim does not survive a reload: it stops checking the
+  players who were online, and with ViaVersion installed it stops checking anyone. After a reload the plugin says
+  so loudly (a console banner, a chat warning to staff with `anticheat.alerts`, `/ac status`) and limits or turns
+  off the bridge until the server restarts.
+
+```yaml
+framework:
+  grim:
+    enabled: true   # read Grim's movement simulation for PredictionHandler checks
+```
+
+To try it, `./gradlew runServer -PwithGrim` adds the supported GrimAC, ViaVersion and ViaBackwards to the dev
+server.
+
+The framework's transactions use ping ids below -32768, out of the range Grim uses (0 to -32767), so both
+plugins can run their own transactions side by side.
+
 ## How to add a new check
 
 1. Create one class under `check/impl/<category>/`, annotated with `@CheckInfo`, extending `Check` and
    implementing one or more handler interfaces from `check/handler` (`ClientPacketHandler`,
    `ServerPacketHandler`, `MovementHandler`, `RotationHandler`, `CombatHandler`, `ClientTickHandler`,
-   `VelocityHandler`, `TransactionHandler`, `TickHandler`).
+   `VelocityHandler`, `TransactionHandler`, `TickHandler`, `PredictionHandler`).
 2. Add one line to `CheckRegistry.defaults()`.
 3. Optionally add a section to `config.yml` (punishments).
 
@@ -219,3 +250,8 @@ Tips:
 - Call `isExempt()` first so the buffer does not fill while the player is exempt.
 - Use the buffer for anything noisy. Prefer missing a cheater over flagging a legit player.
 - `flag()` only reports. Kicking and banning are configured as punishments.
+
+## License
+
+[GPL-3.0](LICENSE). The plugin bundles PacketEvents (GPL-3.0) and builds on GrimAC (GPL-3.0), so anyone you give the
+jar to is entitled to its source under the same license.

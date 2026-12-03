@@ -43,6 +43,7 @@ Then one line in `CheckRegistry.defaults()`: `entry(ExampleA.class, ExampleA::ne
 | `VelocityHandler`     | when the client certainly applied knockback                    | anti knockback                          |
 | `TransactionHandler`  | every transaction answer                                       | ping spoof, blink                       |
 | `TickHandler`         | every server tick                                              | timeouts, decaying state                |
+| `PredictionHandler`   | every movement packet simulated by Grim (`PredictionUpdate`), only with the Grim bridge | checks on Grim's simulation |
 
 A check may implement several. With `ClientPacketHandler`, pick packets with pattern matching:
 
@@ -127,8 +128,33 @@ so lag spikes do not flag.
 
 **Transaction check**: see `BadPacketsB`. A vanilla client answers every transaction in order.
 
+**Check on Grim's simulation** (needs the supported GrimAC): implement `PredictionHandler`. Each
+`PredictionUpdate` is one move as Grim simulated it, see [With Grim installed](#with-grim-installed).
+
 **Anti knockback**: implement `VelocityHandler` and `MovementHandler`. When `handleVelocity` runs, the client
 applied the velocity: its next moves must show it (`update.velocity()` against `MoveUpdate` deltas).
+
+## With Grim installed
+
+The framework has no prediction engine. With the supported GrimAC release installed, the optional bridge
+(`integration/grim`) passes Grim's simulation of every movement packet to `PredictionHandler` checks.
+
+- Build what Grim does not catch. Grim keeps flagging and setting back by itself; never re-flag what its own
+  checks (Simulation, GroundSpoof, NoFall, AntiKB...) already catch.
+- `data().hasPrediction()` is `true` while the bridge runs and `framework.grim.enabled` is on. A check that can work
+  either way picks its logic with it; a `PredictionHandler` check simply receives nothing without the supported
+  Grim.
+- `PredictionUpdate` gives the move's ends (`from`, `to`), the `actual` and `predicted` movement, the `velocity`
+  carried into the next tick, `motion` (every `MotionType` step the prediction went through: read effects like
+  `JUMP` or `KNOCKBACK`, not the pipeline steps present on most moves), on ground, pose and fluid state, and
+  `vehicle` (a vehicle move: positions and movement are the vehicle's, and no `MoveUpdate` matches it).
+- It usually arrives just **before** the `MoveUpdate` of the same packet, but not always (after a teleport it can
+  come after): match them by `update.to()`, never by order.
+- Around Grim's own setbacks one move can come several times, with an `offset` of 0 while the setback is pending.
+- `setback` is fine for what your check catches. Grim may set back too, for its own reasons.
+
+Never import anything from Grim outside `integration/grim`: only `GrimInternals` touches Grim's internals, and only
+for the supported build.
 
 ## Do not
 

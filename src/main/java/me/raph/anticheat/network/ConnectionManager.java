@@ -45,6 +45,14 @@ public final class ConnectionManager {
     }
 
     /**
+     * The current connection of the player with this UUID, or {@code null}. Any thread. Never creates one: used by
+     * integrations, which only hand inputs to players the framework already tracks.
+     */
+    public @Nullable PlayerConnection get(UUID uuid) {
+        return connections.get(uuid);
+    }
+
+    /**
      * The connection of a player who just joined, created if no packet was captured for them yet (for example
      * after a plugin reload). Main thread.
      */

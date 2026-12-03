@@ -101,7 +101,12 @@ public record PluginConfig(
                 string(root, "framework.packet-limit.kick-message", def.packetLimitKickMessage(), warnings),
                 Math.max(0, number(root, "framework.transaction-timeout.seconds", def.transactionTimeoutSeconds(),
                         warnings).intValue()),
-                string(root, "framework.transaction-timeout.kick-message", def.timeoutKickMessage(), warnings));
+                string(root, "framework.transaction-timeout.kick-message", def.timeoutKickMessage(), warnings),
+                loadGrim(root, def.grim(), warnings));
+    }
+
+    private static GrimConfig loadGrim(ConfigurationSection root, GrimConfig def, List<String> warnings) {
+        return new GrimConfig(bool(root, "framework.grim.enabled", def.enabled(), warnings));
     }
 
     private static CheckConfig loadCheck(String checkId, ConfigurationSection section, List<String> warnings) {

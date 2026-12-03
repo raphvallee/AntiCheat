@@ -386,7 +386,7 @@ public final class PacketCaptureListener implements PacketListener {
             return List.of();
         }
         return switch (type) {
-            case PING -> List.of(ping(new WrapperPlayServerPing(event).getId()));
+            case PING -> List.of(ping(connection, new WrapperPlayServerPing(event).getId()));
             case KEEP_ALIVE -> List.of(new ServerPacket.KeepAlive(new WrapperPlayServerKeepAlive(event).getId()));
             case JOIN_GAME -> {
                 WrapperPlayServerJoinGame join = new WrapperPlayServerJoinGame(event);
@@ -578,9 +578,12 @@ public final class PacketCaptureListener implements PacketListener {
         };
     }
 
-    private static ServerPacket ping(int id) {
-        // Only the framework's own pings are transactions; another plugin's ping is just another packet.
-        return PlayerConnection.isTransactionId(id) ? new ServerPacket.Transaction(id)
+    /**
+     * Only the pings this connection sent are transactions. Another plugin's ping (Grim sends its own, and cancels
+     * their answers) is just another packet: tracking it would wait forever for an answer that never comes.
+     */
+    static ServerPacket ping(PlayerConnection connection, int id) {
+        return connection.claimSent(id) ? new ServerPacket.Transaction(id)
                 : new ServerPacket.Other(PacketType.Play.Server.PING.name());
     }
 

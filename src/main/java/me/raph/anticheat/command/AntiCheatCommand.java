@@ -22,6 +22,7 @@ import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.gui.GuiManager;
+import me.raph.anticheat.integration.grim.GrimStatus;
 import me.raph.anticheat.violation.AlertManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
@@ -36,6 +37,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
  * The {@code /ac} command, registered through Brigadier so the client shows argument hints,
@@ -48,6 +50,7 @@ import java.util.concurrent.CompletableFuture;
  * /ac alerts                      toggle your alerts
  * /ac bypass                      toggle never being punished (anticheat.bypass)
  * /ac info &lt;player&gt;               VL, buffer and state of every check
+ * /ac status                      state of the integrations (Grim)
  * /ac debug                       what you are debugging right now
  * /ac debug stop-all              stop every debug stream you have
  * /ac debug &lt;player&gt;              clickable menu of that player's checks
@@ -73,12 +76,15 @@ public final class AntiCheatCommand {
     private final AlertManager alerts;
     private final ConfigManager config;
     private final GuiManager gui;
+    private final Supplier<GrimStatus> grim;
 
-    public AntiCheatCommand(PlayerDataManager dataManager, AlertManager alerts, ConfigManager config, GuiManager gui) {
+    public AntiCheatCommand(PlayerDataManager dataManager, AlertManager alerts, ConfigManager config, GuiManager gui,
+                            Supplier<GrimStatus> grim) {
         this.dataManager = dataManager;
         this.alerts = alerts;
         this.config = config;
         this.gui = gui;
+        this.grim = grim;
     }
 
     // ---------------------------------------------------------------- tree
@@ -179,6 +185,9 @@ public final class AntiCheatCommand {
                                                                  .suggests(this::suggestDebugTargets)
                                                                  .executes(ctx -> debugToggle(ctx.getSource().getSender(), target(ctx),
                                                                          StringArgumentType.getString(ctx, "check"))))))
+                       .then(Commands.literal("status")
+                                     .requires(source -> source.getSender().hasPermission(PERMISSION))
+                                     .executes(ctx -> status(ctx.getSource().getSender())))
                        .then(Commands.literal("reload")
                                      .requires(source -> source.getSender().hasPermission(PERMISSION))
                                      .executes(ctx -> reload(ctx.getSource().getSender())))
@@ -214,7 +223,27 @@ public final class AntiCheatCommand {
             helpLine(sender, "/ac debug", "Show what you are debugging");
             helpLine(sender, "/ac debug " + STOP_ALL, "Stop all your debug streams");
         }
+        helpLine(sender, "/ac status", "State of the Grim integration");
         helpLine(sender, "/ac reload", "Re-read config.yml");
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private int status(CommandSender sender) {
+        GrimStatus status = grim.get();
+        NamedTextColor color = switch (status.state()) {
+            case ACTIVE -> NamedTextColor.GREEN;
+            case LIMITED -> NamedTextColor.GOLD;
+            case OFF -> NamedTextColor.RED;
+            case NOT_INSTALLED -> NamedTextColor.GRAY;
+        };
+        sender.sendMessage(Component.text("Grim integration: ", NamedTextColor.GOLD)
+                                    .append(Component.text(status.state().name().replace('_', ' '), color,
+                                            TextDecoration.BOLD)));
+        sender.sendMessage(Component.text(" " + status.detail(), NamedTextColor.GRAY));
+        if (status.causedByReload()) {
+            sender.sendMessage(Component.text(" A server reload caused this. Restart the server, and use restarts"
+                    + " instead of /reload while Grim is installed.", NamedTextColor.RED));
+        }
         return Command.SINGLE_SUCCESS;
     }
 

@@ -2,7 +2,9 @@
 
 Research date: 2026-11-29. Target: Paper 26.3, Java 25, this anticheat.
 
-Status: implemented with PacketEvents 2.14.0. See "Packet pipeline" in `ARCHITECTURE.md`.
+Status: implemented with PacketEvents 2.14.0. See "Packet pipeline" in `ARCHITECTURE.md`. Update: PacketEvents is
+now bundled and relocated instead of a plugin dependency, so the plugin never depends on the version a server has
+installed (decided 2026-12-02).
 
 ## TL;DR
 

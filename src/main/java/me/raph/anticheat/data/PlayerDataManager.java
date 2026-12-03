@@ -40,6 +40,7 @@ public final class PlayerDataManager {
     private final CheckRegistry registry;
     private final LongSupplier clock;
     private final ConnectionManager connections;
+    private volatile boolean predictionAvailable;
 
     private int secondsSinceDecay;
 
@@ -75,6 +76,7 @@ public final class PlayerDataManager {
         PlayerConnection connection = connections.attach(player);
         connection.setEntityId(player.getEntityId());
         PlayerData data = new PlayerData(player, plugin, config, violationSink, registry, connection);
+        data.setPredictionAvailable(predictionAvailable);
         data.clientState().initialize(player);
         data.refreshPermissions();
         data.exemptions().refresh(player);
@@ -116,6 +118,16 @@ public final class PlayerDataManager {
             if (check != null) {
                 check.restoreVl(entry.getValue() - decayed);
             }
+        }
+    }
+
+    /**
+     * Whether a prediction engine (the Grim bridge) is installed, for every player now and later. Main thread.
+     */
+    public void setPredictionAvailable(boolean available) {
+        predictionAvailable = available;
+        for (PlayerData data : players.values()) {
+            data.setPredictionAvailable(available);
         }
     }
 

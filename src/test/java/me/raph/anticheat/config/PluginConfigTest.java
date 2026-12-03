@@ -112,6 +112,23 @@ class PluginConfigTest {
     }
 
     @Test
+    void grimBridgeIsOnByDefault() throws InvalidConfigurationException {
+        assertEquals(GrimConfig.DEFAULT, load("alerts:\n  cooldown-ms: 1\n").framework().grim());
+        assertTrue(GrimConfig.DEFAULT.enabled());
+    }
+
+    @Test
+    void readsGrimBridge() throws InvalidConfigurationException {
+        PluginConfig config = load("""
+                framework:
+                  grim:
+                    enabled: false
+                """);
+        assertEquals(new GrimConfig(false), config.framework().grim());
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
     void noKnownChecksSkipsIdValidation() throws InvalidConfigurationException {
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.loadFromString("checks:\n  Anything:\n    enabled: false\n");

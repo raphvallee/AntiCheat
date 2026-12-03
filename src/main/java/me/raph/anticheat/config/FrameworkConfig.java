@@ -13,6 +13,7 @@ package me.raph.anticheat.config;
  * @param transactionTimeoutSeconds seconds a client may leave a transaction unanswered before it is kicked,
  *                                  0 to never kick
  * @param timeoutKickMessage        kick message of the transaction timeout
+ * @param grim                      the optional Grim bridge
  */
 public record FrameworkConfig(
         boolean clientWorld,
@@ -20,9 +21,10 @@ public record FrameworkConfig(
         int maxPacketsPerSecond,
         String packetLimitKickMessage,
         int transactionTimeoutSeconds,
-        String timeoutKickMessage
+        String timeoutKickMessage,
+        GrimConfig grim
 ) {
 
     public static final FrameworkConfig DEFAULT = new FrameworkConfig(true, true, 1000,
-            "You are sending too many packets", 60, "Timed out");
+            "You are sending too many packets", 60, "Timed out", GrimConfig.DEFAULT);
 }

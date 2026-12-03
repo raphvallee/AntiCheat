@@ -7,6 +7,7 @@ import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.data.tracker.MovementTracker;
 import me.raph.anticheat.latency.TransactionTracker;
 import me.raph.anticheat.network.ClientPacket;
+import me.raph.anticheat.network.IntegrationInput;
 import me.raph.anticheat.network.PacketInbox;
 import me.raph.anticheat.network.PacketInput;
 import me.raph.anticheat.network.ServerPacket;
@@ -30,6 +31,10 @@ import java.util.function.Supplier;
  * </ol>
  * For a server packet: the client view schedules it (latency compensated), then it goes to every
  * {@code ServerPacketHandler}.
+ *
+ * <p>An {@link IntegrationInput} comes from another plugin (the Grim bridge): a simulated movement tick goes to every
+ * {@code PredictionHandler}. What Grim reports about a packet is usually queued just before that packet, but not
+ * always: never pair them by order.
  *
  * <p>Runs at the start of the tick, before {@link PlayerDataManager#tick()}. The server handles packets between
  * ticks, so by then the world and player state read while building updates already include these packets.
@@ -93,6 +98,7 @@ public final class PacketInputDispatcher {
         switch (input) {
             case ClientPacket packet -> client(data, packet, nanoTime);
             case ServerPacket packet -> server(data, packet, nanoTime);
+            case IntegrationInput integration -> integration(data, integration);
         }
     }
 
@@ -175,6 +181,14 @@ public final class PacketInputDispatcher {
         }
         data.clientState().applyServer(packet);
         data.handleServerPacket(packet, nanoTime);
+    }
+
+    // ---------------------------------------------------------------- other plugins
+
+    private void integration(PlayerData data, IntegrationInput input) {
+        switch (input) {
+            case IntegrationInput.Prediction prediction -> data.handlePrediction(prediction.update());
+        }
     }
 
     // ---------------------------------------------------------------- setbacks and recovery

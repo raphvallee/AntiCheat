@@ -2,18 +2,30 @@
 paper-api = "26.3.build.+"
 minecraft = "26.3"
 packetevents = "2.14.0"
+# The versions PacketEvents 2.14.0 is built against. Paper 26.3 ships the rest of Adventure, but not these.
+adventure-nbt = "4.26.1"
+examination = "1.3.0"
+# The GrimAC release the Grim bridge reads the internals of (integration/grim/GrimBuild). Modrinth version id of
+# grimac-bukkit-2.3.74.jar: Grim gives its Bukkit and Fabric builds the same version number.
+grimac = "baDrVvfo"
 junit = "5.13.4"
 
 run-task = "3.1.0"
+shadow = "9.6.1"
 resource-factory = "1.5.0"
 
 [libraries]
 paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
 packetevents-spigot = { module = "com.github.retrooper:packetevents-spigot", version.ref = "packetevents" }
+adventure-nbt = { module = "net.kyori:adventure-nbt", version.ref = "adventure-nbt" }
+examination-api = { module = "net.kyori:examination-api", version.ref = "examination" }
+examination-string = { module = "net.kyori:examination-string", version.ref = "examination" }
+grimac = { module = "maven.modrinth:grimac", version.ref = "grimac" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 
 [plugins]
 run-paper = { id = "xyz.jpenilla.run-paper", version.ref = "run-task" }
+shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
 resource-factory-bukkit = { id = "xyz.jpenilla.resource-factory-bukkit-convention", version.ref = "resource-factory" }
