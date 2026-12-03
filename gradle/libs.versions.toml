@@ -5,7 +5,9 @@ packetevents = "2.14.0"
 # The versions PacketEvents 2.14.0 is built against. Paper 26.3 ships the rest of Adventure, but not these.
 adventure-nbt = "4.26.1"
 examination = "1.3.0"
-grim-api = "1.6.0.13"
+# The GrimAC release the Grim bridge reads the internals of (integration/grim/GrimBuild). Modrinth version id of
+# grimac-bukkit-2.3.74.jar: Grim gives its Bukkit and Fabric builds the same version number.
+grimac = "baDrVvfo"
 junit = "5.13.4"
 
 run-task = "3.1.0"
@@ -18,7 +20,7 @@ packetevents-spigot = { module = "com.github.retrooper:packetevents-spigot", ver
 adventure-nbt = { module = "net.kyori:adventure-nbt", version.ref = "adventure-nbt" }
 examination-api = { module = "net.kyori:examination-api", version.ref = "examination" }
 examination-string = { module = "net.kyori:examination-string", version.ref = "examination" }
-grim-api = { module = "ac.grim.grimac:GrimAPI", version.ref = "grim-api" }
+grimac = { module = "maven.modrinth:grimac", version.ref = "grimac" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

@@ -11,10 +11,10 @@ repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://repo.codemc.io/repository/maven-releases/")
-    // GrimAPI for the optional Grim bridge (integration/grim). Grim publishes its releases to this repository.
+    // GrimAC itself, for the optional Grim bridge (integration/grim): its internals are not published elsewhere.
     exclusiveContent {
-        forRepository { maven("https://repo.grim.ac/snapshots") }
-        filter { includeGroup("ac.grim.grimac") }
+        forRepository { maven("https://api.modrinth.com/maven") }
+        filter { includeGroup("maven.modrinth") }
     }
 }
 
@@ -31,8 +31,9 @@ dependencies {
     }
     implementation(libs.examination.api)
     implementation(libs.examination.string)
-    // Optional: only loaded when the GrimAC plugin is installed (integration/grim/GrimIntegration).
-    compileOnly(libs.grim.api)
+    // Optional: the exact GrimAC release the bridge reads (its API and internals). Only loaded when that release
+    // is installed (integration/grim/GrimIntegration). Never bundled.
+    compileOnly(libs.grimac)
 
     // The Paper API is needed at test runtime too, because tests build PlayerData around a proxied Player.
     testImplementation(libs.paper.api)
@@ -109,10 +110,11 @@ tasks {
     runServer {
         minecraftVersion(libs.versions.minecraft.get())
         downloadPlugins {
-            // ./gradlew runServer -PwithGrim: test the Grim bridge. ViaVersion and ViaBackwards let test bots on an
-            // older protocol join. Modrinth version ids, not numbers: Grim shares numbers across loaders.
+            // ./gradlew runServer -PwithGrim: test the Grim bridge with the supported release. ViaVersion and
+            // ViaBackwards let test bots on an older protocol join. Modrinth version ids, not numbers: Grim shares
+            // numbers across loaders.
             if (project.hasProperty("withGrim")) {
-                modrinth("grimac", "ffdTOsfX") // 2.3.75-f319e16, bukkit
+                modrinth("grimac", libs.versions.grimac.get()) // 2.3.74, bukkit
                 modrinth("viaversion", "MBRBVfoZ") // 5.12.3
                 modrinth("viabackwards", "Z5xofDU6") // 5.12.3
             }

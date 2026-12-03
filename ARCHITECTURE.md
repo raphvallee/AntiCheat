@@ -30,8 +30,8 @@ Netty thread (per player)                       Main thread, start of every tick
 ─────────────────────────                       ────────────────────────────────
 PacketLimiterListener (LOWEST)                  PacketInputDispatcher.tick()
   │ cancels and kicks floods                      │ drains each inbox in network order
-GrimBridge (optional, Grim's listeners)          │
-  │ prediction offsets and flags, as records      │
+GrimBridge (optional, supported Grim only)       │
+  │ every move Grim simulated, as a record        │
 PacketCaptureListener (MONITOR)                   │
   │ every play packet, both directions            ├─ ClientPacket
   │ decoded into a record                         │    1. ClientPacketHandler checks  (state before the packet)
@@ -51,8 +51,7 @@ PacketInput ─► PlayerConnection.inbox() ─────────►│   
                                                   │    3. ServerPacketHandler checks
                                                   │
                                                   └─ IntegrationInput (Grim bridge only)
-                                                       Prediction   ─► PredictionUpdate ─► PredictionHandler
-                                                       ExternalFlag ─► Violation "Grim:<check>" (alerts and log only)
+                                                       Prediction ─► PredictionUpdate ─► PredictionHandler
 
 ServerTickEndEvent ──► one transaction per player (TransactionListener)
 Velocity confirmed by a transaction ──► VelocityUpdate ──► VelocityHandler
@@ -128,8 +127,8 @@ Known limits, accepted on purpose:
 - Blocks the client changes itself (breaking, placing) appear once the server's block update is confirmed.
 - Entity sizes come from the server entity; entities that only exist in packets get a generous default size.
 - There is no movement simulation (prediction engine). Movement checks reason on deltas and the client view.
-  With GrimAC installed, the optional bridge passes Grim's simulation offsets to `PredictionHandler` checks
-  (see [Grim bridge](#grim-bridge)).
+  With the supported GrimAC release installed, the optional bridge passes Grim's simulation of every move to
+  `PredictionHandler` checks (see [Grim bridge](#grim-bridge)).
 
 ## Packet pipeline
 
@@ -167,38 +166,39 @@ If it changes the client view, one case in `ClientStateProcessor`.
 
 ## Grim bridge
 
-Optional. When the GrimAC plugin is installed (soft dependency, so it enables first), `GrimIntegration` starts
-`GrimBridge`, which subscribes to two events of Grim's public API, GrimAPI (`ac.grim.grimac:GrimAPI`, MIT
-licensed, `compileOnly`, never shaded). Grim itself is GPL licensed: the bridge never touches Grim's internals,
-only the API, which also keeps it working across Grim updates.
+Optional, and parallel to Grim: Grim keeps every check, flag, punishment and setback of its own, the bridge never
+cancels or changes anything of Grim's. It only reads Grim's movement simulation so this plugin can build checks
+Grim does not have. Never use it to flag what Grim's own checks (Simulation above all) already catch.
 
-- **Loading.** Only `GrimBridge` names GrimAPI types, and it is only touched after
-  `getPluginManager().getPlugin("GrimAC")` returned an enabled plugin. Without Grim no GrimAPI class is ever
-  loaded. An incompatible Grim (a `LinkageError`) is logged and the plugin runs without the bridge.
-- **Threads and order.** Grim calls its events on the player's Netty thread, while it handles a packet. The bridge
-  follows rule 7: it copies the values into an `IntegrationInput` record and offers it to the player's inbox, like
-  the capture listener. Grim runs its own copy of PacketEvents, so which plugin reads a packet first follows the
-  order of their handlers in the Netty pipeline, not listener priorities (`MONITOR`). Observed with Grim 2.3.75 and
-  a 26.3 client: `CompletePredictionEvent`, then the `FlagEvent`s of that move, then the capture of the packet, all
-  on the same Netty thread. So what Grim reports about a movement packet is usually queued just **before** that
-  packet (when `PredictionHandler` runs, the client view and the movement tracker still hold the previous move),
-  but for the first move after a teleport Grim may report it after the packet. Checks never pair them by order.
-- **`CompletePredictionEvent`** (one per movement packet Grim simulated, none for a tick without one) becomes a `PredictionUpdate` with the offset,
-  dispatched by `PlayerData.handlePrediction` to every `PredictionHandler` (each in its own try/catch).
-  `PlayerData.hasPrediction()` tells checks whether the bridge is active and `framework.grim.enabled` is on, so
-  they can fall back to delta based logic.
-- **`FlagEvent`** is mirrored into the violation pipeline as `Grim:<check>` (category `EXTERNAL`, experimental, so
-  alerts and log only, never punished here) when `framework.grim.mirror-flags` is on.
-- **Setbacks.** Only one plugin should set players back, or both fight over the same move. Grim keeps its flags
-  and setbacks by default. `framework.grim.cancel-grim-predictions` cancels `CompletePredictionEvent`, so Grim
-  neither flags Simulation nor sets back. `framework.grim.cancel-grim-flags` cancels every Grim flag: Grim still
-  simulates and fires flag events, but neither alerts, punishes nor sets back (a mirrored flag's VL then stays at
-  1). With either one on, this plugin's checks own movement setbacks (`GrimConfig.pluginOwnsSetbacks()`,
-  `SimulationA` sets back only then). Both are off by default.
-- **Testing.** `./gradlew runServer -PwithGrim` adds GrimAC, ViaVersion and ViaBackwards to the dev server.
+- **Supported builds only.** The bridge reads Grim's internals (`GrimPlayer`), which change without notice, even
+  between builds of one version. So it runs only with an official release it was written and tested against:
+  `GrimBuild` holds each supported version (from Grim's `plugin.yml`) with the SHA-512 of its official jar
+  (Modrinth). Today: `2.3.74`. Grim's dev builds (`2.3.75-f319e16`), self compiled jars and any other release
+  leave it off, with a warning in the console: `PredictionHandler` checks then receive nothing.
+- **Loading.** GrimAC is a soft dependency, so it enables first. `GrimIntegration` names no Grim type: it checks
+  the build, and only then loads `GrimBridge` (Grim's API) and `GrimInternals` (Grim's internals). Without the
+  supported Grim no Grim class is ever loaded. The build compiles against that exact Grim jar (`grimac` in
+  `gradle/libs.versions.toml`, from Modrinth's Maven, `compileOnly`, never bundled).
+- **Reading.** `GrimBridge` listens to `CompletePredictionEvent` at `MONITOR` and returns its cancelled state
+  unchanged. Grim fires it once per movement packet it simulated (none for a tick without one, none while it does
+  not simulate the player: dead, spectator, flying with abilities, a mob it cannot predict, its exempt
+  permission). In the handler `GrimInternals` casts the `GrimUser` to `GrimPlayer` and copies the move into a
+  `PredictionUpdate`: positions, actual and predicted movement, velocity, the vector type chain (`MotionType`),
+  on ground flags, pose and fluid state. In 2.3.74 the event fires before Grim moves `x/y/z` into `lastX/Y/Z`, so
+  `from`/`to` are the move's ends (checked live against the packets).
+- **Threads and order.** The event fires on the player's Netty thread, while Grim handles the packet. The bridge
+  follows rule 7: it only offers the record to the player's inbox, like the capture listener. Grim runs its own
+  copy of PacketEvents, so which plugin reads a packet first follows the order of their handlers in the Netty
+  pipeline, not listener priorities. Observed: the update is usually queued just **before** the capture of its
+  packet, but after a teleport it can come after. `PredictionUpdate.to()` identifies the move; never pair by order.
+- **Grim's own setbacks.** Around them Grim sends several updates for one move, and while one is pending it
+  reports an offset of 0 whatever the move. Grim handles those moves itself.
+- **Testing.** `./gradlew runServer -PwithGrim` adds the supported GrimAC, ViaVersion and ViaBackwards to the dev
+  server.
 - **Transactions.** Grim sends its own pings (ids `0` to `-32767`) and cancels their answers. The framework's ids
   stay below `-32768`, and only pings a connection sent itself are tracked (see
   [Latency compensation](#latency-compensation)), so neither plugin mistakes the other's pings for its own.
+- **License.** Grim is GPL-3.0, and so is this plugin (it also bundles PacketEvents, GPL-3.0).
 
 ## Player lifecycle
 
@@ -221,7 +221,7 @@ exemption and restores the VL saved when the player last left, minus the decay t
 | `data.tracker`   | `MovementTracker`, `RotationTracker`, `ClientTickTracker`, `CombatTracker`, `TeleportTracker` |
 | `update`         | immutable inputs of the checks (`MoveUpdate`, `RotationUpdate`, `AttackUpdate`, ...)        |
 | `network`        | `ClientPacket`, `ServerPacket`, `IntegrationInput`, `PacketInbox`, `PlayerConnection`, `ConnectionManager` |
-| `integration.grim` | optional Grim bridge: `GrimIntegration` (safe without Grim), `GrimBridge` (GrimAPI)      |
+| `integration.grim` | optional Grim bridge: `GrimIntegration` and `GrimBuild` (safe without Grim), `GrimBridge`, `GrimInternals` |
 | `listener`       | the only Bukkit and packet listeners, plus `PacketInputDispatcher`                         |
 | `violation`      | `Violation`, `ViolationHandler`, `AlertManager`, `PunishmentManager`                       |
 | `config`         | `PluginConfig`, `CheckConfig`, `FrameworkConfig` records, `ConfigManager` (reload)        |

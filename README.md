@@ -3,7 +3,7 @@
 A modular anticheat framework for Paper 26.3 (Java 25), built so that writing a check is the only thing left to do.
 The framework captures every packet in both directions, keeps a latency compensated copy of what each client sees,
 and hands checks plain update records. It ships a few conservative reference checks (`SpeedA`, `FlyA`,
-`ReachA`, `BadPacketsA`, `BadPacketsB`, `SprintA`, `TimerA`, `SimulationA`) to show each kind of handler.
+`ReachA`, `BadPacketsA`, `BadPacketsB`, `SprintA`, `TimerA`) to show each kind of handler.
 
 What the framework gives every check, with no listener to write:
 
@@ -20,8 +20,8 @@ What the framework gives every check, with no listener to write:
 - Central exemptions, per check VL and buffers, alerts, punishments, logs and a live `/ac debug`.
 
 There is no movement simulation (prediction engine) on purpose: checks reason on the packets and the client view.
-With [Grim](https://github.com/GrimAnticheat/Grim) installed, an optional bridge passes Grim's simulation offsets to
-checks (see [Grim](#grim-optional)).
+With [Grim](https://github.com/GrimAnticheat/Grim) installed, the plugin runs alongside it and an optional bridge passes
+Grim's movement simulation to checks (see [Grim](#grim-optional)).
 
 See [docs/writing-checks.md](docs/writing-checks.md) to write a check, and [ARCHITECTURE.md](ARCHITECTURE.md) for
 the design rules every contribution must follow.
@@ -125,24 +125,24 @@ framework:
 
 ## Grim (optional)
 
-When the GrimAC plugin is installed (soft dependency), the plugin reads Grim's movement simulation and flags through
-Grim's public API ([GrimAPI](https://github.com/GrimAnticheat/GrimAPI), MIT licensed, compile only, not shaded).
-It never uses Grim's internals (Grim is GPL licensed). Without GrimAC nothing changes and no GrimAPI class is
-loaded.
+The plugin works in parallel with [Grim](https://github.com/GrimAnticheat/Grim): Grim keeps all its checks, flags
+and setbacks, and this plugin adds checks Grim does not have. With the supported GrimAC release installed (soft
+dependency), the plugin also reads Grim's movement simulation of every move (actual and predicted movement,
+velocity, what the movement was made of, on ground and pose state) and hands it to `PredictionHandler` checks.
 
-- `PredictionHandler` checks (`SimulationA`) receive Grim's offset for every movement packet it simulated.
-- Only one plugin should set players back. Grim keeps its flags and setbacks by default.
+- Supported: GrimAC **2.3.74**, the official build from Modrinth (version and SHA-512 are checked). Any other
+  build, including Grim's dev builds, leaves the bridge off with a console warning: the rest of the plugin runs as
+  usual, `PredictionHandler` checks receive nothing.
+- The bridge never cancels or changes anything of Grim's.
 
 ```yaml
 framework:
   grim:
-    enabled: true                    # read Grim's simulation and flags
-    mirror-flags: false              # show Grim's flags in these alerts and logs as Grim:<check> (never punished here)
-    cancel-grim-flags: false         # cancel every Grim flag (alerts, punishments, setbacks): SimulationA sets back
-    cancel-grim-predictions: false   # cancel Grim's Simulation flags and setbacks: SimulationA sets back instead
+    enabled: true   # read Grim's movement simulation for PredictionHandler checks
 ```
 
-To try it, `./gradlew runServer -PwithGrim` adds GrimAC, ViaVersion and ViaBackwards to the dev server.
+To try it, `./gradlew runServer -PwithGrim` adds the supported GrimAC, ViaVersion and ViaBackwards to the dev
+server.
 
 The framework's transactions use ping ids below -32768, out of the range Grim uses (0 to -32767), so both
 plugins can run their own transactions side by side.

@@ -106,11 +106,7 @@ public record PluginConfig(
     }
 
     private static GrimConfig loadGrim(ConfigurationSection root, GrimConfig def, List<String> warnings) {
-        return new GrimConfig(
-                bool(root, "framework.grim.enabled", def.enabled(), warnings),
-                bool(root, "framework.grim.mirror-flags", def.mirrorFlags(), warnings),
-                bool(root, "framework.grim.cancel-grim-flags", def.cancelGrimFlags(), warnings),
-                bool(root, "framework.grim.cancel-grim-predictions", def.cancelGrimPredictions(), warnings));
+        return new GrimConfig(bool(root, "framework.grim.enabled", def.enabled(), warnings));
     }
 
     private static CheckConfig loadCheck(String checkId, ConfigurationSection section, List<String> warnings) {

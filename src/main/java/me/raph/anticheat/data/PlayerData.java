@@ -116,7 +116,7 @@ public final class PlayerData {
     private volatile boolean bypassing;
     private volatile boolean removed;
     /**
-     * Whether a prediction engine (the Grim bridge) is installed. Set by {@link PlayerDataManager}.
+     * Whether the Grim bridge reads Grim's prediction engine. Set by {@link PlayerDataManager}.
      */
     private volatile boolean predictionAvailable;
 
@@ -276,7 +276,7 @@ public final class PlayerData {
     }
 
     /**
-     * Sends a simulated movement tick to every active {@link PredictionHandler}.
+     * Sends a simulated move to every active {@link PredictionHandler}.
      */
     public void handlePrediction(PredictionUpdate update) {
         if (!predictionHandlers.isEmpty()) {
@@ -501,9 +501,9 @@ public final class PlayerData {
 
     /**
      * Whether a prediction engine reports this player's movement ({@link PredictionHandler} is called): the Grim
-     * bridge is active and {@code framework.grim.enabled} is on. Checks that can use either a simulation offset or
-     * their own delta based logic read this to pick one. Even when {@code true}, Grim skips some moves (players it
-     * exempts, some vehicles), so a missing update is not a flag.
+     * bridge runs (the supported GrimAC release is installed) and {@code framework.grim.enabled} is on. Checks that
+     * can use either Grim's simulation or their own delta based logic read this to pick one. Even when {@code true},
+     * Grim skips some moves (players it exempts, some vehicles), so a missing update is not a flag.
      */
     public boolean hasPrediction() {
         return predictionAvailable && config.get().framework().grim().enabled();

@@ -112,20 +112,9 @@ class PluginConfigTest {
     }
 
     @Test
-    void grimBridgeDefaultsAreConservative() throws InvalidConfigurationException {
+    void grimBridgeIsOnByDefault() throws InvalidConfigurationException {
         assertEquals(GrimConfig.DEFAULT, load("alerts:\n  cooldown-ms: 1\n").framework().grim());
         assertTrue(GrimConfig.DEFAULT.enabled());
-        assertFalse(GrimConfig.DEFAULT.mirrorFlags());
-        assertFalse(GrimConfig.DEFAULT.cancelGrimFlags());
-        assertFalse(GrimConfig.DEFAULT.cancelGrimPredictions());
-        assertFalse(GrimConfig.DEFAULT.pluginOwnsSetbacks(), "Grim keeps its setbacks by default");
-    }
-
-    @Test
-    void eitherCancelHandsSetbacksToThisPlugin() {
-        assertTrue(new GrimConfig(true, false, true, false).pluginOwnsSetbacks());
-        assertTrue(new GrimConfig(true, false, false, true).pluginOwnsSetbacks());
-        assertFalse(new GrimConfig(true, true, false, false).pluginOwnsSetbacks());
     }
 
     @Test
@@ -134,11 +123,8 @@ class PluginConfigTest {
                 framework:
                   grim:
                     enabled: false
-                    mirror-flags: true
-                    cancel-grim-flags: true
-                    cancel-grim-predictions: true
                 """);
-        assertEquals(new GrimConfig(false, true, true, true), config.framework().grim());
+        assertEquals(new GrimConfig(false), config.framework().grim());
         assertEquals(List.of(), warnings);
     }
 

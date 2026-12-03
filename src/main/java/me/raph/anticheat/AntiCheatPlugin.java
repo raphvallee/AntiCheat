@@ -69,8 +69,8 @@ public final class AntiCheatPlugin extends JavaPlugin {
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
                 new PacketCaptureListener(connections, config::get), PacketListenerPriority.MONITOR));
 
-        // Optional: GrimAC is a soft dependency, so it is enabled by now when installed. Without it, nothing of
-        // GrimAPI is ever loaded.
+        // Optional: GrimAC is a soft dependency, so it is enabled by now when installed. Without the supported
+        // release, no Grim class is ever loaded.
         grim = GrimIntegration.start(this, connections, config::get);
         dataManager.setPredictionAvailable(grim != null);
 

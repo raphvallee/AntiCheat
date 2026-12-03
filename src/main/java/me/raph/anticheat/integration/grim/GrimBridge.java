@@ -4,40 +4,32 @@ import ac.grim.grimac.api.AbstractCheck;
 import ac.grim.grimac.api.GrimAPIProvider;
 import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.api.GrimUser;
-import ac.grim.grimac.api.event.EventBus;
 import ac.grim.grimac.api.event.ListenerPriority;
 import ac.grim.grimac.api.event.events.CompletePredictionEvent;
-import ac.grim.grimac.api.event.events.FlagEvent;
 import ac.grim.grimac.api.plugin.GrimPlugin;
-import me.raph.anticheat.config.GrimConfig;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.network.IntegrationInput;
 import me.raph.anticheat.network.PlayerConnection;
+import me.raph.anticheat.update.PredictionUpdate;
 import org.bukkit.plugin.Plugin;
 
 import java.util.function.Supplier;
 
 /**
- * Listens to Grim through its public API (GrimAPI, MIT licensed) and turns its events into
- * {@link IntegrationInput}s. Never uses Grim's internals: they are GPL licensed and change without notice.
+ * Reads every move Grim's prediction engine simulated and queues it for this plugin's checks. Only loaded by
+ * {@link GrimIntegration} once the supported Grim release was found ({@link GrimBuild}).
  *
- * <p>Only loaded by {@link GrimIntegration} once GrimAC was found: this class names GrimAPI types.
+ * <p>Works in parallel with Grim, never in its place: it listens to {@link CompletePredictionEvent} at
+ * {@code MONITOR} and never changes whether it is cancelled, so Grim flags and sets back exactly as it would without
+ * this plugin.
  *
  * <h2>Threads and ordering</h2>
- * Grim calls these handlers on the player's Netty thread, while it processes a packet. Like the capture listener,
- * they only touch the player's {@link PlayerConnection}: they copy the values into a record and offer it to the
- * inbox, and the main thread processes it in network order. Grim runs its own copy of PacketEvents, so the order
- * against this framework's capture follows the Netty pipeline, not listener priorities: usually the result for a
- * movement packet is queued right <em>before</em> that packet, but not always (see
- * {@link me.raph.anticheat.update.PredictionUpdate}).
- *
- * <h2>Setbacks</h2>
- * Only one plugin should set players back. By default Grim keeps its own flags and setbacks.
- * {@code framework.grim.cancel-grim-predictions} cancels {@link CompletePredictionEvent}: Grim then neither flags
- * Simulation nor sets back for that movement. {@code cancel-grim-flags} cancels every {@link FlagEvent}: Grim still
- * simulates and fires its flag events, but neither alerts, punishes nor sets back. With either one on, this
- * plugin's {@code PredictionHandler} checks own movement setbacks.
+ * Grim fires the event on the player's Netty thread, while it handles the move. The handler copies Grim's state into
+ * a {@link PredictionUpdate} ({@link GrimInternals}) and offers it to the player's inbox, like the capture listener
+ * does for packets; the main thread processes it in network order. Grim runs its own copy of PacketEvents, so the
+ * order against this framework's capture of the same packet follows the Netty pipeline: usually the update is
+ * queued just before that packet, but not always. {@link PredictionUpdate#to()} identifies the move.
  */
 final class GrimBridge {
 
@@ -62,17 +54,10 @@ final class GrimBridge {
             api = GrimAPIProvider.get();
         }
         GrimBridge bridge = new GrimBridge(api, api.getGrimPlugin(plugin), connections, config);
-        bridge.subscribe();
+        // MONITOR and ignoreCancelled false: read every simulated move, after any plugin that changes the event.
+        api.getEventBus().get(CompletePredictionEvent.class)
+                .onCompletePrediction(bridge.owner, bridge::onPrediction, ListenerPriority.MONITOR, false);
         return bridge;
-    }
-
-    private void subscribe() {
-        EventBus bus = api.getEventBus();
-        // ignoreCancelled: the offset is worth reading even when another plugin cancelled Grim's handling of it.
-        bus.get(CompletePredictionEvent.class)
-                .onCompletePrediction(owner, this::onPrediction, ListenerPriority.NORMAL, true);
-        // Not ignoreCancelled: a flag another plugin already cancelled never happened for Grim either.
-        bus.get(FlagEvent.class).onFlagSupplier(owner, this::onFlag, ListenerPriority.NORMAL, false);
     }
 
     void close() {
@@ -80,38 +65,20 @@ final class GrimBridge {
     }
 
     /**
-     * Netty thread. Returns the new cancelled state of the event.
+     * Netty thread. Returns the event's cancelled state unchanged: Grim decides what to do with its own result.
      */
     private boolean onPrediction(GrimUser user, AbstractCheck check, double offset, boolean cancelled) {
-        GrimConfig grim = config.get().framework().grim();
-        if (!grim.enabled()) {
+        if (!config.get().framework().grim().enabled()) {
             return cancelled;
         }
-        offer(user, new IntegrationInput.Prediction(SOURCE, offset));
-        return cancelled || grim.cancelGrimPredictions();
-    }
-
-    /**
-     * Netty thread (or wherever Grim flags). Returns the new cancelled state of the event.
-     */
-    private boolean onFlag(GrimUser user, AbstractCheck check, Supplier<String> verbose, boolean cancelled) {
-        GrimConfig grim = config.get().framework().grim();
-        if (!grim.enabled()) {
-            return cancelled;
-        }
-        if (grim.mirrorFlags()) {
-            // The verbose text is built lazily from a buffer Grim reuses: read it now, on this thread.
-            // Grim adds the violation after the event, so its VL after this flag is one more.
-            offer(user, new IntegrationInput.ExternalFlag(SOURCE, check.getCheckName(), check.getViolations() + 1.0,
-                    verbose.get()));
-        }
-        return cancelled || grim.cancelGrimFlags();
-    }
-
-    private void offer(GrimUser user, IntegrationInput input) {
         PlayerConnection connection = connections.get(user.getUniqueId());
-        if (connection != null) {
-            connection.inbox().offer(input);
+        if (connection == null) {
+            return cancelled;
         }
+        PredictionUpdate update = GrimInternals.read(user, offset);
+        if (update != null) {
+            connection.inbox().offer(new IntegrationInput.Prediction(update));
+        }
+        return cancelled;
     }
 }
