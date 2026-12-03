@@ -9,8 +9,10 @@ import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
+import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.integration.grim.GrimIntegration;
+import me.raph.anticheat.integration.grim.GrimStatus;
 import me.raph.anticheat.listener.*;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.violation.AlertManager;
@@ -44,6 +46,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
+        boolean reloaded = ServerReload.detect();
         PacketEvents.getAPI().init();
         CheckRegistry registry = CheckRegistry.defaults();
         ConfigManager config = new ConfigManager(this, registry.ids());
@@ -71,16 +74,24 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
         // Optional: GrimAC is a soft dependency, so it is enabled by now when installed. Without the supported
         // release, no Grim class is ever loaded.
-        grim = GrimIntegration.start(this, connections, config::get);
-        dataManager.setPredictionAvailable(grim != null);
+        GrimIntegration grim = GrimIntegration.start(this, connections, config::get, reloaded);
+        this.grim = grim;
+        dataManager.setPredictionAvailable(grim.isRunning());
 
-        AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config);
+        AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config, grim::status);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
                 event -> event.registrar().register(command.build(), "AntiCheat management command"));
 
         // Players already online after a reload.
         for (Player player : getServer().getOnlinePlayers()) {
-            dataManager.create(player);
+            PlayerData data = dataManager.create(player);
+            if (grim.status().state() == GrimStatus.State.LIMITED) {
+                // Grim no longer simulates them until they rejoin: let checks use their own logic.
+                data.setPredictionAvailable(false);
+            }
+        }
+        if (grim.status().causedByReload()) {
+            warnReload(grim.status());
         }
 
         getServer().getScheduler().runTaskTimer(this, () -> {
@@ -89,6 +100,21 @@ public final class AntiCheatPlugin extends JavaPlugin {
             dataManager.tick();
         }, 1L, 1L);
         getServer().getScheduler().runTaskTimer(this, dataManager::secondTick, 20L, 20L);
+    }
+
+    /**
+     * A reload limited or turned off the Grim bridge: say it loudly, in the console and to staff, until a restart.
+     */
+    private void warnReload(GrimStatus status) {
+        String what = status.state() == GrimStatus.State.OFF ? "OFF" : "LIMITED";
+        getSLF4JLogger().warn("************************************************************************");
+        getSLF4JLogger().warn("* SERVER RELOAD DETECTED: the Grim integration is {} until a restart.", what);
+        getSLF4JLogger().warn("* {}", status.detail());
+        getSLF4JLogger().warn("* Do not use /reload with Grim: restart the server instead.");
+        getSLF4JLogger().warn("************************************************************************");
+        GrimReloadWarning warning = new GrimReloadWarning(status);
+        getServer().getPluginManager().registerEvents(warning, this);
+        warning.warnOnline(getServer());
     }
 
     @Override

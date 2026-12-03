@@ -203,6 +203,11 @@ Grim does not have. Never use it to flag what Grim's own checks (Simulation abov
   were online during a `/bukkit:reload` until they rejoin (so no `PredictionUpdate` for them either), and with
   ViaVersion installed a `/bukkit:reload` breaks Grim's packet handling until restart (also without this plugin).
   In 26.3, `/reload` alone is the vanilla datapack reload.
+  `ServerReload` detects the reload (a JVM system property survives it, the plugin's classes do not), and
+  `GrimIntegration` then reports it in `GrimStatus`: `LIMITED` (bridge running, `hasPrediction()` false for the
+  players who were online until they rejoin) or `OFF` with ViaVersion. `AntiCheatPlugin` prints a console banner,
+  `GrimReloadWarning` tells staff (`anticheat.alerts`) now and whenever one joins, and `/ac status` shows it, until
+  a restart.
 - **Testing.** `./gradlew runServer -PwithGrim` adds the supported GrimAC, ViaVersion and ViaBackwards to the dev
   server.
 - **Transactions.** Grim sends its own pings (ids `0` to `-32767`) and cancels their answers. The framework's ids

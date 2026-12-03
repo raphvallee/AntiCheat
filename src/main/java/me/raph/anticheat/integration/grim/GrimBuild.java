@@ -53,10 +53,10 @@ final class GrimBuild {
         try {
             actual = sha512(jar);
         } catch (IOException e) {
-            return "could not read the GrimAC jar " + jar + ": " + e.getMessage();
+            return "Could not read the GrimAC jar " + jar + ": " + e.getMessage();
         }
         if (!expected.equalsIgnoreCase(actual)) {
-            return "the GrimAC " + version + " jar is not the official build (SHA-512 differs)";
+            return "The GrimAC " + version + " jar is not the official build (SHA-512 differs)";
         }
         return null;
     }

@@ -64,6 +64,7 @@ Useful in game:
 | `/ac debug <player> off`             | Stop debugging that player                                         |
 | `/ac debug`                          | List who you are debugging, with stop buttons                      |
 | `/ac debug stop-all`                 | Stop all your debug streams                                        |
+| `/ac status`                         | State of the Grim integration (active, limited, off) and why       |
 | `/ac reload`                         | Re-read `config.yml` and update enabled flags without rejoining    |
 
 `/ac` is a Brigadier command: tab shows every check with its description, `<player>` accepts selectors
@@ -134,6 +135,10 @@ velocity, what the movement was made of, on ground and pose state) and hands it 
   build, including Grim's dev builds, leaves the bridge off with a console warning: the rest of the plugin runs as
   usual, `PredictionHandler` checks receive nothing.
 - The bridge never cancels or changes anything of Grim's.
+- **Do not `/reload` with Grim installed: restart instead.** Grim does not survive a reload: it stops checking the
+  players who were online, and with ViaVersion installed it stops checking anyone. After a reload the plugin says
+  so loudly (a console banner, a chat warning to staff with `anticheat.alerts`, `/ac status`) and limits or turns
+  off the bridge until the server restarts.
 
 ```yaml
 framework:
