@@ -25,6 +25,10 @@ final class GrimBuild {
 
     /**
      * Version (from Grim's {@code plugin.yml}) to the SHA-512 of the official jar.
+     *
+     * <p>Older releases cannot be added: tested on 2026-12-02, GrimAC 2.3.73 and 2.3.72 do not run on a 26.3 server
+     * (their bundled PacketEvents fails to load, so Grim handles no packet), and every earlier release predates
+     * 26.3 further. They also lack the typed event channels the bridge subscribes through (2.3.74 added them).
      */
     static final Map<String, String> SUPPORTED = Map.of(
             // grimac-bukkit-2.3.74.jar, https://modrinth.com/plugin/grimac/version/baDrVvfo
