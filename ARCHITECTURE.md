@@ -196,6 +196,13 @@ Grim does not have. Never use it to flag what Grim's own checks (Simulation abov
   packet, but after a teleport it can come after. `PredictionUpdate.to()` identifies the move; never pair by order.
 - **Grim's own setbacks.** Around them Grim sends several updates for one move, and while one is pending it
   reports an offset of 0 whatever the move. Grim handles those moves itself.
+- **Reloads.** Tested with `/bukkit:reload confirm`, `/grim reload` and `/ac reload` on 26.3 with Grim 2.3.74.
+  This plugin reloads cleanly: its own PacketEvents instance re-injects, the old instance stops completely, and the
+  bridge subscribes again to the new Grim. `/grim reload` keeps the subscription, and `/ac reload` applies
+  `framework.grim.enabled` at once. Two limits come from Grim, not this plugin: Grim does not simulate players who
+  were online during a `/bukkit:reload` until they rejoin (so no `PredictionUpdate` for them either), and with
+  ViaVersion installed a `/bukkit:reload` breaks Grim's packet handling until restart (also without this plugin).
+  In 26.3, `/reload` alone is the vanilla datapack reload.
 - **Testing.** `./gradlew runServer -PwithGrim` adds the supported GrimAC, ViaVersion and ViaBackwards to the dev
   server.
 - **Transactions.** Grim sends its own pings (ids `0` to `-32767`) and cancels their answers. The framework's ids
