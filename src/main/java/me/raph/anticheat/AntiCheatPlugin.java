@@ -8,6 +8,7 @@ import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.data.PlayerDataManager;
+import me.raph.anticheat.gui.GuiManager;
 import me.raph.anticheat.listener.*;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.violation.AlertManager;
@@ -28,6 +29,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
     private PlayerDataManager dataManager;
     private ViolationHandler violationHandler;
+    private GuiManager gui;
     private final List<PacketListenerCommon> packetListeners = new ArrayList<>();
 
     @Override
@@ -57,7 +59,10 @@ public final class AntiCheatPlugin extends JavaPlugin {
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
                 new PacketCaptureListener(connections, config::get), PacketListenerPriority.MONITOR));
 
-        AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config);
+        gui = new GuiManager(this, dataManager, alerts, config, registry);
+        plugins.registerEvents(new MenuListener(gui), this);
+
+        AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config, gui);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
                 event -> event.registrar().register(command.build(), "AntiCheat management command"));
 
@@ -71,7 +76,10 @@ public final class AntiCheatPlugin extends JavaPlugin {
             packetInputs.tick();
             dataManager.tick();
         }, 1L, 1L);
-        getServer().getScheduler().runTaskTimer(this, dataManager::secondTick, 20L, 20L);
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            dataManager.secondTick();
+            gui.tick();
+        }, 20L, 20L);
     }
 
     @Override
@@ -81,6 +89,9 @@ public final class AntiCheatPlugin extends JavaPlugin {
             PacketEvents.getAPI().getEventManager().unregisterListener(listener);
         }
         packetListeners.clear();
+        if (gui != null) {
+            gui.closeAll();
+        }
         if (violationHandler != null) {
             violationHandler.shutdown();
         }

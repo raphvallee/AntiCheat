@@ -53,6 +53,8 @@ Useful in game:
 | Command                              | What it does                                                       |
 |--------------------------------------|--------------------------------------------------------------------|
 | `/ac`                                | Clickable help                                                     |
+| `/ac gui`                            | Control panel menu: checks, players, settings, personal toggles    |
+| `/ac checks`                         | Open the menu straight on the check list, click a check to toggle  |
 | `/ac alerts`                         | Toggle your own alerts (on by default with `anticheat.alerts`)     |
 | `/ac bypass`                         | Toggle never being punished (you still flag, alert and get logged) |
 | `/ac info <player>`                  | Show VL, buffer and state of every check for that player           |
@@ -71,6 +73,23 @@ open you are not punished (you still flag, alert and get logged), so you can tes
 A threshold you cross meanwhile runs on your next flag after you stop, if your VL is still above it.
 Debugging needs `anticheat.debug`, and losing it closes your sessions within a second. Only players and the
 console can debug.
+
+### The menu
+
+`/ac gui` opens a chest menu, `/ac checks` opens it on the check list.
+
+- **Checks**: one dye per check, lime when enabled, gray when disabled. Click to turn it on or off for every player.
+  The tabs on top filter by category; right-click a tab to turn its whole category on or off. The hover shows the
+  description, punishments, and how many online players have VL in it right now.
+- **Players**: everyone tracked, highest total VL first. Click a head to see each check's VL (also the stack
+  size), buffer and state, teleport to the player, or click a check to stream its debug values to your chat.
+- **Settings**: setbacks, the violation log, alert cooldown, VL decay, packet limit and transaction timeout.
+  Left-click adds, right-click removes, shift for ten times the step.
+- Your alerts, your bypass and a config reload, from the main page.
+
+Everything changed in the menu is written to `config.yml` (comments are kept), applied to online players at once,
+and logged to the console with who changed it. Open menus refresh every second and after any change, so several
+staff members see the same state. A broken `config.yml` blocks edits from the menu until it is fixed.
 
 `/ac reload` keeps the previous config when `config.yml` has a YAML error, and lists problems such as unknown
 check ids or values of the wrong type.

@@ -73,5 +73,19 @@ public final class CheckRegistry {
     }
 
     public record Entry(Class<? extends Check> type, Function<PlayerData, ? extends Check> factory) {
+
+        /**
+         * The check id, {@code name + type}, without building an instance.
+         */
+        public String id() {
+            return Check.idOf(type);
+        }
+
+        /**
+         * The {@link CheckInfo} of the check, without building an instance.
+         */
+        public CheckInfo info() {
+            return Check.infoOf(type);
+        }
     }
 }
