@@ -89,6 +89,10 @@ public final class GuiManager {
      * A click in the top inventory of {@code menu}, from {@code listener/MenuListener}.
      */
     public void click(Menu menu, int slot, ClickType click, long nowNanos) {
+        // Middle click (pick block) acts as a left click.
+        if (click == ClickType.MIDDLE) {
+            click = ClickType.LEFT;
+        }
         if (!isHandled(click) || !menu.acceptClick(nowNanos, CLICK_COOLDOWN_NANOS)) {
             return;
         }
