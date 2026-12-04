@@ -50,18 +50,19 @@ public record ReplayResult(TraceHeader header, List<Outcome> recorded, List<Outc
 
     /**
      * Whether an outcome takes part in the fidelity comparison. Kicks come from outside the replayed code (timers,
-     * the packet limiter): a replay never makes them.
+     * the packet limiter): a replay never makes them. A window saved from a rolling buffer starts at a keyframe:
+     * what happens in its warm-up does not count, the checks are still rebuilding what they remember.
      */
-    static boolean compared(Outcome outcome) {
-        return outcome.kind() != Outcome.Kind.KICK;
+    boolean compared(Outcome outcome) {
+        return outcome.kind() != Outcome.Kind.KICK && outcome.millis() >= header.warmupEndMillis();
     }
 
     public List<String> recordedSignatures() {
-        return recorded.stream().filter(ReplayResult::compared).map(Outcome::signature).toList();
+        return recorded.stream().filter(this::compared).map(Outcome::signature).toList();
     }
 
     public List<String> replayedSignatures() {
-        return replayed.stream().filter(ReplayResult::compared).map(Outcome::signature).toList();
+        return replayed.stream().filter(this::compared).map(Outcome::signature).toList();
     }
 
     /**
@@ -83,7 +84,9 @@ public record ReplayResult(TraceHeader header, List<Outcome> recorded, List<Outc
     }
 
     public List<Outcome> flags() {
-        return replayed.stream().filter(outcome -> outcome.kind() == Outcome.Kind.FLAG).toList();
+        return replayed.stream()
+                       .filter(outcome -> outcome.kind() == Outcome.Kind.FLAG && compared(outcome))
+                       .toList();
     }
 
     /**

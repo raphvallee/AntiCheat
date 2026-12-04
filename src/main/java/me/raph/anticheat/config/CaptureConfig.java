@@ -19,6 +19,7 @@ import java.util.Set;
  * @param maxTotalMegabytes     kept traces above this total are deleted, oldest first
  * @param maxAgeDays            kept traces older than this are deleted
  * @param consentText           text of the consent dialog
+ * @param buffers               rolling buffers: watch, background, vouch and the false positive button
  */
 public record CaptureConfig(
         boolean sessions,
@@ -29,7 +30,8 @@ public record CaptureConfig(
         int trimAfterSeconds,
         int maxTotalMegabytes,
         int maxAgeDays,
-        String consentText
+        String consentText,
+        Buffers buffers
 ) {
 
     public static final String DEFAULT_CONSENT_TEXT = "This server records your gameplay to find anticheat false "
@@ -37,7 +39,7 @@ public record CaptureConfig(
             + "clients, no cheats.";
 
     public static final CaptureConfig DEFAULT = new CaptureConfig(false, KeepOn.FLAGS_AND_NEAR_MISSES, false, true,
-            Set.of(), 30, 2048, 30, DEFAULT_CONSENT_TEXT);
+            Set.of(), 30, 2048, 30, DEFAULT_CONSENT_TEXT, Buffers.DEFAULT);
 
     public CaptureConfig {
         bots = Set.copyOf(bots.stream().map(name -> name.toLowerCase(Locale.ROOT)).toList());
@@ -48,6 +50,24 @@ public record CaptureConfig(
      */
     public boolean isBot(String name) {
         return bots.contains(name.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Rolling buffers (the {@code capture.buffers:} section): the last minutes of a player, in memory, saved on
+     * demand (a vouch, the {@code [FP]} button, a punishment).
+     *
+     * @param backgroundSeconds  every player keeps this many seconds (0: off, only watched players have a buffer)
+     * @param watchMinutes       how much {@code /ac watch} keeps by default
+     * @param keyframeSeconds    a keyframe every this many seconds; a saved window starts at one
+     * @param punishSeconds      when a punishment command runs for a buffered player, this many seconds are saved
+     *                           as {@code auto-punish} (0: off)
+     * @param maxPlayerMegabytes memory cap per player; above it the oldest segment is dropped
+     * @param maxTotalMegabytes  memory cap for all buffers together
+     */
+    public record Buffers(int backgroundSeconds, int watchMinutes, int keyframeSeconds, int punishSeconds,
+                          int maxPlayerMegabytes, int maxTotalMegabytes) {
+
+        public static final Buffers DEFAULT = new Buffers(0, 5, 30, 60, 16, 256);
     }
 
     public enum KeepOn {

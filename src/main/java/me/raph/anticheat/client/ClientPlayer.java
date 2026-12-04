@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * The player themselves, as their own client sees them: everything the server told the client (latency
@@ -219,6 +220,29 @@ public final class ClientPlayer {
 
     private double serverAttribute(String key) {
         return server.answer(Answers.ATTRIBUTE, key, () -> BukkitProbes.attribute(player, key));
+    }
+
+    /**
+     * Every attribute read so far, with the value the client has for sure: a keyframe sends them again so a replay
+     * that starts there does not ask the server for them later.
+     */
+    public Map<String, Double> attributeValues() {
+        Map<String, Double> values = new TreeMap<>();
+        attributes.forEach((key, value) -> values.put(key, value.confirmed()));
+        return values;
+    }
+
+    /**
+     * Client ticks left of each cooldown group still running.
+     */
+    public Map<String, Integer> cooldownsLeft() {
+        Map<String, Integer> left = new TreeMap<>();
+        cooldownEnds.forEach((group, end) -> {
+            if (end > clientTicks) {
+                left.put(group, (int) Math.min(Integer.MAX_VALUE, end - clientTicks));
+            }
+        });
+        return left;
     }
 
     /**

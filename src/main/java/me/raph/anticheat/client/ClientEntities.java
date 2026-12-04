@@ -71,6 +71,13 @@ public final class ClientEntities {
         return converted == null ? EntityType.UNKNOWN : converted;
     }
 
+    /**
+     * The pose name a metadata packet uses for {@code pose}, the reverse of {@link #bukkitPose(String)}.
+     */
+    static String packetPose(Pose pose) {
+        return pose == Pose.SNEAKING ? "CROUCHING" : pose.name();
+    }
+
     private static @Nullable Pose bukkitPose(String name) {
         return switch (name) {
             case "CROUCHING" -> Pose.SNEAKING;
@@ -134,7 +141,7 @@ public final class ClientEntities {
 
     void spawn(ServerPacket.SpawnEntity packet) {
         TrackedEntity entity = new TrackedEntity(packet.entityId(), packet.uuid(), bukkitType(packet.type()),
-                latency.compensated(packet.position()));
+                packet.type(), latency.compensated(packet.position()));
         entity.resize(lookup(packet.entityId()));
         // Before the client has it, nothing can target it: tracking it at once is harmless.
         entities.put(packet.entityId(), entity);

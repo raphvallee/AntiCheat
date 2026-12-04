@@ -41,6 +41,13 @@ public final class TeleportTracker {
     }
 
     /**
+     * The teleport id the server waits for, -1 when none is pending.
+     */
+    public int awaitedId() {
+        return pending ? awaitedId : -1;
+    }
+
+    /**
      * Forgets the awaited teleport, after packets were lost. Never leaves the player stuck as pending.
      */
     public void reset() {

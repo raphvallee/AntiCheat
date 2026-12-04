@@ -1,6 +1,8 @@
 package me.raph.anticheat.gui;
 
 import me.raph.anticheat.Permissions;
+import me.raph.anticheat.capture.CaptureManager;
+import me.raph.anticheat.capture.RollingBuffer;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.data.PlayerData;
 import net.kyori.adventure.text.Component;
@@ -19,7 +21,7 @@ import java.util.UUID;
  * Clicking a check toggles a debug stream of it, like {@code /ac debug <player> <check>}.
  *
  * <pre>
- * row 0   teleport 2, player 4, debug all 6
+ * row 0   watch 0, teleport 2, player 4, debug all 6, vouch 7, suspected false positive 8
  * row 1-4 checks
  * row 5   back 45, pages 48-50
  * </pre>
@@ -146,7 +148,12 @@ final class PlayerMenu extends PagedMenu<Check> {
                    .stat("Entities seen", String.valueOf(data.entities().size()), NamedTextColor.WHITE)
                    .stat("Chunks tracked", String.valueOf(data.world().trackedChunks()), NamedTextColor.WHITE)
                    .stat("Setbacks", String.valueOf(data.setbacks().count()), NamedTextColor.WHITE)
-                   .stat("Bypass", data.isBypassing() ? "on" : "off", data.isBypassing() ? NamedTextColor.AQUA : Icon.MUTED));
+                   .stat("Bypass", data.isBypassing() ? "on" : "off", data.isBypassing() ? NamedTextColor.AQUA : Icon.MUTED)
+                   .stat("Recorder", recorderState(data), NamedTextColor.WHITE));
+
+        if (viewer.hasPermission(Permissions.VOUCH)) {
+            drawRecorder(data);
+        }
 
         if (!player.equals(viewer)) {
             set(2, Icon.of(Material.ENDER_PEARL).name("Teleport", Icon.ACCENT)
@@ -190,6 +197,53 @@ final class PlayerMenu extends PagedMenu<Check> {
                 }
             });
         }
+    }
+
+    private String recorderState(PlayerData data) {
+        CaptureManager capture = gui.capture();
+        if (capture.recording(data.uuid()) != null) {
+            return "recorded from the join";
+        }
+        RollingBuffer buffer = capture.buffer(data.uuid());
+        if (buffer == null) {
+            return "off";
+        }
+        return (buffer.isWatched() ? "watched" : "background") + ", keeps "
+                + Math.round(buffer.keepMillis() / 60_000.0 * 10.0) / 10.0 + " min";
+    }
+
+    /**
+     * Watch, vouch and suspected false positive: the rolling buffer of this player (section 2.8 of the plan).
+     */
+    private void drawRecorder(PlayerData data) {
+        CaptureManager capture = gui.capture();
+        RollingBuffer buffer = capture.buffer(data.uuid());
+        boolean watched = buffer != null && buffer.isWatched();
+        int minutes = gui.config().capture().buffers().watchMinutes();
+        Icon watch = Icon.of(Material.CLOCK).name("Watch", Icon.ACCENT).glow(watched)
+                         .lore("Keep their last " + minutes + " minutes in memory,", Icon.LABEL)
+                         .lore("so you can vouch for them", Icon.LABEL)
+                         .blank()
+                         .action("Click", watched ? "to stop watching" : "to watch");
+        set(0, watch, click -> run((watched ? "ac unwatch " : "ac watch ") + data.uuid()));
+        Icon vouch = Icon.of(Material.EMERALD).name("Vouch legit (save)", Icon.ACCENT)
+                         .lore("They play legit: save what flagged", Icon.LABEL)
+                         .lore("them in the last " + minutes + " minutes", Icon.LABEL)
+                         .lore("Refused if Grim or a protocol check flagged", Icon.MUTED)
+                         .blank()
+                         .action("Click", "to vouch");
+        set(7, vouch, click -> run("ac vouch " + data.uuid()));
+        Icon falsePositive = Icon.of(Material.WRITABLE_BOOK).name("Save as suspected false positive", Icon.ACCENT)
+                                 .lore("Save their last " + minutes + " minutes", Icon.LABEL)
+                                 .lore("for the developers", Icon.LABEL)
+                                 .blank()
+                                 .action("Click", "to save");
+        set(8, falsePositive, click -> run("ac fp " + data.uuid()));
+    }
+
+    private void run(String command) {
+        clickSound();
+        viewer.performCommand(command);
     }
 
     @Override

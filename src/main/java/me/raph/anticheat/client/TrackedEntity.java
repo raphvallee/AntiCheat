@@ -30,6 +30,7 @@ public final class TrackedEntity {
     private final int id;
     private final @Nullable UUID uuid;
     private final EntityType type;
+    private final com.github.retrooper.packetevents.protocol.entity.type.EntityType packetType;
     private final Compensated<Vec3> position;
     private final int interpolationTicks;
 
@@ -44,10 +45,13 @@ public final class TrackedEntity {
     private int interpolationLeft;
     private boolean removing;
 
-    TrackedEntity(int id, @Nullable UUID uuid, EntityType type, Compensated<Vec3> position) {
+    TrackedEntity(int id, @Nullable UUID uuid, EntityType type,
+                  com.github.retrooper.packetevents.protocol.entity.type.EntityType packetType,
+                  Compensated<Vec3> position) {
         this.id = id;
         this.uuid = uuid;
         this.type = type;
+        this.packetType = packetType;
         this.position = position;
         this.serverPosition = position.latest();
         this.interpolationTicks = type.isAlive() ? 3 : 10;
@@ -148,6 +152,13 @@ public final class TrackedEntity {
 
     public EntityType type() {
         return type;
+    }
+
+    /**
+     * The type as the spawn packet named it, to spawn it again in a keyframe.
+     */
+    public com.github.retrooper.packetevents.protocol.entity.type.EntityType packetType() {
+        return packetType;
     }
 
     public boolean isPlayer() {

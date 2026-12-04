@@ -259,6 +259,26 @@ public final class TraceReport {
                     + header.attestation().brand());
         }
         definition(page, "Start", Instant.ofEpochMilli(start).toString());
+        TraceHeader.Window window = header.window();
+        if (window != null) {
+            StringBuilder text = new StringBuilder(window.reason());
+            if (window.by() != null) {
+                text.append(" by ").append(window.by());
+            }
+            if (window.note() != null) {
+                text.append(": \"").append(window.note()).append('"');
+            }
+            text.append(window.warmupMillis() == 0L ? ", starts at the join"
+                    : ", starts at a keyframe, warm-up until +" + seconds(window.warmupEndMillis() - start)
+                      + " (not compared)");
+            if (window.flagMillis() > 0L) {
+                text.append(", flag at +").append(seconds(window.flagMillis() - start));
+            }
+            if (window.rejected() != null) {
+                text.append(", vouch rejected: ").append(window.rejected());
+            }
+            definition(page, "Window", text.toString());
+        }
         definition(page, "Recorded", seconds(end - start) + " (end: " + header.endReason() + ")");
         definition(page, "Server", header.serverVersion() + ", protocol " + header.serverProtocol()
                 + ", client protocol " + header.clientProtocol());
@@ -288,6 +308,9 @@ public final class TraceReport {
                 .append(escape(String.format(Locale.ROOT, "+%s  %s %s  %.2f", seconds(outcome.millis() - start),
                         outcome.kind(), outcome.checkId(), outcome.value())))
                 .append("</span>");
+            if (outcome.millis() < header.warmupEndMillis()) {
+                page.append(" <span class=\"muted\">(warm-up)</span>");
+            }
             if (!trigger.where().isEmpty()) {
                 page.append(" <span class=\"muted\">at ").append(escape(trigger.where())).append("</span>");
             }

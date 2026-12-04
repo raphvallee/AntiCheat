@@ -11,6 +11,7 @@ import me.raph.anticheat.api.OutcomeEvent;
 import me.raph.anticheat.capture.CaptureApi;
 import me.raph.anticheat.capture.CaptureManager;
 import me.raph.anticheat.capture.ConsentListener;
+import me.raph.anticheat.capture.Keyframes;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
@@ -82,6 +83,9 @@ public final class AntiCheatPlugin extends JavaPlugin {
         MovementListener movement = new MovementListener(dataManager);
         PacketInputDispatcher packetInputs = new PacketInputDispatcher(dataManager, movement,
                 new CombatListener(dataManager), config::get, getSLF4JLogger());
+        capture.setKeyframes(new Keyframes(dataManager, packetInputs));
+        alerts.setButtons(capture::falsePositiveButton);
+        punishments.setBeforePunish(capture::punished);
 
         PluginManager plugins = getServer().getPluginManager();
         plugins.registerEvents(new ConnectionListener(dataManager, alerts, punishments), this);
@@ -108,7 +112,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
         this.grim = grim;
         dataManager.setPredictionAvailable(grim.isRunning());
 
-        gui = new GuiManager(this, dataManager, alerts, config, registry);
+        gui = new GuiManager(this, dataManager, alerts, config, registry, capture);
         plugins.registerEvents(new MenuListener(gui), this);
 
         AntiCheatCommand command = new AntiCheatCommand(this, dataManager, alerts, config, gui, grim::status,

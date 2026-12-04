@@ -99,6 +99,11 @@ final class ScriptedSession {
             return value;
         }
 
+        @Override
+        public <T> T peek(Answer<T> question, @Nullable String argument, java.util.function.Supplier<T> live) {
+            return question.type().cast(script(question, argument));
+        }
+
         private @Nullable Object script(Answer<?> question, @Nullable String argument) {
             if (question == Answers.JOIN) {
                 return new Probes.JoinState(7, GameMode.SURVIVAL, false, false, 0.05f, 0.1f, 20f, 20, 5f,
@@ -139,24 +144,34 @@ final class ScriptedSession {
     static TraceHeader header() {
         return new TraceHeader(TraceFormat.VERSION, "test", "test", "26.3", 775, 775, new UUID(3, 4), "Scripted",
                 "vanilla", TraceHeader.SOURCE_BOT, List.of(TraceHeader.LABEL_BOT), null, "flags-and-near-misses",
-                true, CONFIG, false, TraceHeader.DEFAULT_REDACTIONS, START, 0L, null, Map.of(), List.of());
+                true, CONFIG, false, TraceHeader.DEFAULT_REDACTIONS, START, 0L, null, Map.of(), List.of(), null);
     }
 
     /**
-     * Plays {@code ticks} server ticks: a walk with a burst of impossible speed, a pitch beyond 90 degrees, a fake
-     * transaction answer, a decay and a config reload. Returns the kept trace.
+     * The real pipeline of one scripted player, joined: what {@link #play} drives.
      */
-    static Path record(Path root, int ticks) throws Exception {
-        TraceStore store = new TraceStore(root, NOPLogger.NOP_LOGGER);
-        AtomicReference<Path> kept = new AtomicReference<>();
-        Recording recording = new Recording(store, NOPLogger.NOP_LOGGER, "scripted", header(), true, 30_000L,
-                ended -> {
-                    try {
-                        kept.set(store.finish(ended.finish()).get(10, TimeUnit.SECONDS).kept());
-                    } catch (Exception e) {
-                        throw new AssertionError(e);
-                    }
-                });
+    static final class Rig {
+
+        final ScriptedView view;
+        final PluginConfig config;
+        final PlayerDataManager manager;
+        final PacketInputDispatcher dispatcher;
+        final PlayerData data;
+
+        private Rig(ScriptedView view, PluginConfig config, PlayerDataManager manager,
+                    PacketInputDispatcher dispatcher, PlayerData data) {
+            this.view = view;
+            this.config = config;
+            this.manager = manager;
+            this.dispatcher = dispatcher;
+            this.data = data;
+        }
+    }
+
+    /**
+     * Joins the scripted player at {@link #START}, recording into {@code sink}.
+     */
+    static Rig join(TraceSink sink) throws Exception {
         CheckRegistry registry = CheckRegistry.defaults();
         PluginConfig config = ConfigManager.parse(CONFIG, registry.ids(), new ArrayList<>());
         PlayerDataManager manager = new PlayerDataManager(TestFixtures.plugin(), () -> config, violation -> {
@@ -164,7 +179,7 @@ final class ScriptedSession {
         PacketInputDispatcher dispatcher = new PacketInputDispatcher(manager, new MovementListener(manager),
                 new CombatListener(manager), () -> config, NOPLogger.NOP_LOGGER);
 
-        ScriptedView view = new ScriptedView(recording);
+        ScriptedView view = new ScriptedView(sink);
         view.clock(START, 0L, 0);
         view.step(Step.JOIN);
         PlayerData data = new PlayerData(TestFixtures.player("Scripted", false), TestFixtures.plugin(),
@@ -172,7 +187,18 @@ final class ScriptedSession {
         }, registry, new PlayerConnection(null), view);
         data.setPredictionAvailable(false);
         data.join(PlayerDataManager.JOIN_EXEMPT_MS);
+        return new Rig(view, config, manager, dispatcher, data);
+    }
 
+    /**
+     * Plays server ticks {@code 1} to {@code ticks}: a walk with a burst of impossible speed every 300 ticks (ticks
+     * 100 to 139, 400 to 439...), a pitch beyond 90 degrees 10 ticks before each burst, transactions answered two
+     * ticks later, an answer to a transaction never sent, a decay every second and a config reload.
+     */
+    static void play(Rig rig, int ticks) {
+        ScriptedView view = rig.view;
+        PlayerData data = rig.data;
+        PacketInputDispatcher dispatcher = rig.dispatcher;
         double x = 0.0;
         for (int tick = 1; tick <= ticks; tick++) {
             long millis = START + tick * 50L;
@@ -180,17 +206,18 @@ final class ScriptedSession {
             view.clock(millis, nanos, tick);
             data.beginStep(Step.DRAIN);
             List<PacketInput> inputs = new ArrayList<>();
-            inputs.add(new ServerPacket.Transaction(-tick));
+            inputs.add(new ServerPacket.Transaction(PlayerConnection.transactionId(tick)));
             if (tick > 2) {
-                inputs.add(new ClientPacket.Pong(-(tick - 2)));
+                inputs.add(new ClientPacket.Pong(PlayerConnection.transactionId(tick - 2)));
             }
-            boolean burst = tick >= 100 && tick < 140;
+            int phase = tick % 300;
+            boolean burst = phase >= 100 && phase < 140;
             x += burst ? 1.2 : 0.2;
-            float pitch = tick == 90 ? 95f : 10f;
+            float pitch = phase == 90 ? 95f : 10f;
             inputs.add(new ClientPacket.Flying(x, 64.0, 0.0, 0f, pitch, true, true, true, false));
             inputs.add(new ClientPacket.TickEnd());
             if (tick == 150) {
-                inputs.add(new ClientPacket.Pong(123_456));
+                inputs.add(new ClientPacket.Pong(PlayerConnection.transactionId(1_000_000)));
             }
             long received = nanos - 5_000_000L;
             for (PacketInput input : inputs) {
@@ -204,9 +231,26 @@ final class ScriptedSession {
                 data.apply(new ServerEvent.Decay(0.25));
             }
             if (tick == 120) {
-                data.applyConfig(config, CONFIG);
+                data.applyConfig(rig.config, CONFIG);
             }
         }
+    }
+
+    /**
+     * Records {@code ticks} server ticks of {@link #play}. Returns the kept trace.
+     */
+    static Path record(Path root, int ticks) throws Exception {
+        TraceStore store = new TraceStore(root, NOPLogger.NOP_LOGGER);
+        AtomicReference<Path> kept = new AtomicReference<>();
+        Recording recording = new Recording(store, NOPLogger.NOP_LOGGER, "scripted", header(), true, 30_000L,
+                ended -> {
+                    try {
+                        kept.set(store.finish(ended.finish()).get(10, TimeUnit.SECONDS).kept());
+                    } catch (Exception e) {
+                        throw new AssertionError(e);
+                    }
+                });
+        play(join(recording), ticks);
         recording.end("quit", START + ticks * 50L);
         store.close(5000L);
         return kept.get();

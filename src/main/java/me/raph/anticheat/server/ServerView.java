@@ -60,6 +60,14 @@ public interface ServerView {
     }
 
     /**
+     * The answer to a question without recording it, for a keyframe that asks on the side what a fresh join would
+     * ask (see {@code capture/Keyframes}). Live only: a replay never builds keyframes.
+     */
+    default <T> T peek(Answer<T> question, @Nullable String argument, Supplier<T> live) {
+        return live.get();
+    }
+
+    /**
      * Where this player's trace goes, {@code null} when nothing records them.
      */
     @Nullable TraceSink sink();

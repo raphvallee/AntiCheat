@@ -46,7 +46,7 @@ class RecordingTest {
         return new TraceHeader(TraceFormat.VERSION, "test", "test", "26.3", 775, 775, new UUID(1, 2), "Tester",
                 "vanilla", TraceHeader.SOURCE_SESSION, List.of(TraceHeader.LABEL_VANILLA), null,
                 nearMisses ? "flags-and-near-misses" : "flags", nearMisses, "checks: {}\n", false,
-                TraceHeader.DEFAULT_REDACTIONS, START, 0L, null, Map.of(), List.of());
+                TraceHeader.DEFAULT_REDACTIONS, START, 0L, null, Map.of(), List.of(), null);
     }
 
     /**

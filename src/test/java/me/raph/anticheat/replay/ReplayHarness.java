@@ -57,7 +57,8 @@ public final class ReplayHarness {
      */
     public enum Mode {
         /**
-         * Exactly the recorded questions, in order: for the build that recorded the trace (fidelity).
+         * Exactly the recorded questions, in order: for the build that recorded the trace (fidelity). The warm-up
+         * of a window saved from a rolling buffer is the exception: lenient, and not counted.
          */
         STRICT,
         /**
@@ -134,6 +135,11 @@ public final class ReplayHarness {
         private PacketInputDispatcher dispatcher;
         private @Nullable PlayerData data;
         private boolean inDrain;
+        /**
+         * In the warm-up of a window saved from a rolling buffer: lenient whatever the mode, see
+         * {@link ReplayServerView}.
+         */
+        private boolean warmup;
         private int inputs;
         private int ticks;
         private int unused;
@@ -197,6 +203,9 @@ public final class ReplayHarness {
                     dispatcher.process(data, input.input(), input.nanos());
                 }
                 case TraceEntry.AnswerEntry answer -> {
+                    if (warmup) {
+                        break;
+                    }
                     if (!lenient) {
                         throw view.fail(ReplayFailure.Kind.DESYNC, "the trace answered " + answer.question().name()
                                 + " (entry " + cursor.index() + "), but the replay did not ask it");
@@ -218,6 +227,8 @@ public final class ReplayHarness {
 
         private void step(TraceEntry.StepEntry step, Plugin plugin) {
             view.clock(step);
+            warmup = header.window() != null && step.millis() < header.warmupEndMillis();
+            view.warmup(warmup);
             inDrain = false;
             switch (step.step()) {
                 case JOIN -> {
