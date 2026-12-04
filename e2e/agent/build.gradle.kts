@@ -20,6 +20,10 @@ java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)
 }
 
+// Where the agent connects: the Line server (127.0.0.1:25567), or the latency proxy in front of it (127.0.0.1:25568)
+// when -Pline.network=lan|average|poor is set (see e2e/proxy).
+val lineAddress = if (providers.gradleProperty("line.network").isPresent) "127.0.0.1:25568" else "127.0.0.1:25567"
+
 loom {
     runs {
         // ./gradlew -p e2e :agent:runLineClient: a client that joins the Line server and plays it to the end.
@@ -27,8 +31,8 @@ loom {
             client()
             configName = "Line client"
             runDir = "run/line-client"
-            programArgs("--quickPlayMultiplayer", "127.0.0.1:25567", "--username", "LineBot1")
-            vmArgs("-Dline.server=127.0.0.1:25567", "-Dline.join-timeout-seconds=600")
+            programArgs("--quickPlayMultiplayer", lineAddress, "--username", "LineBot1")
+            vmArgs("-Dline.server=$lineAddress", "-Dline.join-timeout-seconds=600")
         }
     }
 }

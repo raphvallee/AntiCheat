@@ -31,4 +31,4 @@ rootProject.name = "e2e"
 // run on the test servers).
 includeBuild("..")
 
-include("agent", "line", "stage")
+include("agent", "line", "proxy", "stage")
