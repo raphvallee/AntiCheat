@@ -61,6 +61,13 @@ public record Outcome(Kind kind, String checkId, double value, String detail, lo
     public static final double NEAR_MISS_RATIO = 0.75;
 
     /**
+     * Kind and check, to count outcomes in a header: {@code FLAG SpeedA}, {@code SETBACK}.
+     */
+    public String summaryKey() {
+        return checkId.isEmpty() ? kind.name() : kind.name() + " " + checkId;
+    }
+
+    /**
      * The part a replay must reproduce: everything but the time and debug text, which may legitimately differ in
      * formatting.
      */

@@ -1,6 +1,7 @@
 package me.raph.anticheat.command;
 
 import com.mojang.brigadier.Command;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -15,6 +16,7 @@ import io.papermc.paper.command.brigadier.MessageComponentSerializer;
 import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSelectorArgumentResolver;
 import me.raph.anticheat.Permissions;
+import me.raph.anticheat.capture.CaptureManager;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.config.ConfigManager;
@@ -33,6 +35,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.Nullable;
 
 import java.util.*;
@@ -55,6 +58,7 @@ import java.util.function.Supplier;
  * /ac debug stop-all              stop every debug stream you have
  * /ac debug &lt;player&gt;              clickable menu of that player's checks
  * /ac debug &lt;player&gt; &lt;target&gt;     toggle a check, a category, "all", or "off"
+ * /ac sessions, record, traces    the flight recorder, see {@link CaptureCommand}
  * </pre>
  */
 public final class AntiCheatCommand {
@@ -77,14 +81,16 @@ public final class AntiCheatCommand {
     private final ConfigManager config;
     private final GuiManager gui;
     private final Supplier<GrimStatus> grim;
+    private final CaptureCommand capture;
 
-    public AntiCheatCommand(PlayerDataManager dataManager, AlertManager alerts, ConfigManager config, GuiManager gui,
-                            Supplier<GrimStatus> grim) {
+    public AntiCheatCommand(Plugin plugin, PlayerDataManager dataManager, AlertManager alerts, ConfigManager config,
+                            GuiManager gui, Supplier<GrimStatus> grim, CaptureManager capture) {
         this.dataManager = dataManager;
         this.alerts = alerts;
         this.config = config;
         this.gui = gui;
         this.grim = grim;
+        this.capture = new CaptureCommand(plugin, capture, config::get);
     }
 
     // ---------------------------------------------------------------- tree
@@ -151,7 +157,11 @@ public final class AntiCheatCommand {
 
     public LiteralCommandNode<CommandSourceStack> build() {
         // anticheat.bypass alone opens /ac, but only for help and bypass.
-        return Commands.literal(LABEL)
+        LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal(LABEL);
+        for (LiteralCommandNode<CommandSourceStack> node : capture.nodes()) {
+            root.then(node);
+        }
+        return root
                        .requires(source -> source.getSender().hasPermission(PERMISSION)
                                || source.getSender().hasPermission(Permissions.BYPASS))
                        .executes(ctx -> help(ctx.getSource().getSender()))
@@ -223,6 +233,7 @@ public final class AntiCheatCommand {
             helpLine(sender, "/ac debug", "Show what you are debugging");
             helpLine(sender, "/ac debug " + STOP_ALL, "Stop all your debug streams");
         }
+        CaptureCommand.help(sender);
         helpLine(sender, "/ac status", "State of the Grim integration");
         helpLine(sender, "/ac reload", "Re-read config.yml");
         return Command.SINGLE_SUCCESS;

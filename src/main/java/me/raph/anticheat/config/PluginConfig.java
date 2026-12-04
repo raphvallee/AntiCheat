@@ -15,6 +15,7 @@ import java.util.*;
  * @param logToFile            whether violations are appended to {@code violations.log}
  * @param checks               per-check settings by check id
  * @param framework            settings of the framework itself (client world, setbacks, packet limit, timeouts)
+ * @param capture              flight recorder settings
  */
 public record PluginConfig(
         String alertFormat,
@@ -23,7 +24,8 @@ public record PluginConfig(
         double decayAmount,
         boolean logToFile,
         Map<String, CheckConfig> checks,
-        FrameworkConfig framework
+        FrameworkConfig framework,
+        CaptureConfig capture
 ) {
 
     public static final String DEFAULT_ALERT_FORMAT = "&c[AC] &f%player% &7failed &c%check% &7(x%vl%) &8%debug%";
@@ -33,6 +35,16 @@ public record PluginConfig(
         checks.forEach((id, check) -> lowerCase.put(key(id), check));
         checks = Map.copyOf(lowerCase);
         Objects.requireNonNull(framework, "framework");
+        Objects.requireNonNull(capture, "capture");
+    }
+
+    /**
+     * With the default capture settings.
+     */
+    public PluginConfig(String alertFormat, long alertCooldownMs, int decayIntervalSeconds, double decayAmount,
+                        boolean logToFile, Map<String, CheckConfig> checks, FrameworkConfig framework) {
+        this(alertFormat, alertCooldownMs, decayIntervalSeconds, decayAmount, logToFile, checks, framework,
+                CaptureConfig.DEFAULT);
     }
 
     /**
@@ -88,7 +100,34 @@ public record PluginConfig(
                 checks.put(key(checkId), loadCheck(checkId, section, warnings));
             }
         }
-        return new PluginConfig(format, cooldown, interval, amount, logToFile, checks, loadFramework(root, warnings));
+        return new PluginConfig(format, cooldown, interval, amount, logToFile, checks, loadFramework(root, warnings),
+                loadCapture(root, warnings));
+    }
+
+    private static CaptureConfig loadCapture(ConfigurationSection root, List<String> warnings) {
+        CaptureConfig def = CaptureConfig.DEFAULT;
+        List<String> bots = new ArrayList<>();
+        if (root.isList("capture.bots")) {
+            for (String bot : root.getStringList("capture.bots")) {
+                if (!bot.isBlank()) {
+                    bots.add(bot.trim());
+                }
+            }
+        } else if (root.isSet("capture.bots")) {
+            warnings.add("Ignoring capture.bots: expected a list of player names");
+        }
+        return new CaptureConfig(
+                bool(root, "capture.sessions", def.sessions(), warnings),
+                CaptureConfig.KeepOn.parse(string(root, "capture.keep-on", "flags-and-near-misses", warnings),
+                        warnings),
+                bool(root, "capture.require-consent", def.requireConsent(), warnings),
+                bool(root, "capture.allow-non-vanilla-brand", def.allowNonVanillaBrand(), warnings),
+                java.util.Set.copyOf(bots),
+                Math.max(0, number(root, "capture.trim-after-seconds", def.trimAfterSeconds(), warnings).intValue()),
+                Math.max(1, number(root, "capture.storage.max-total-mb", def.maxTotalMegabytes(), warnings)
+                        .intValue()),
+                Math.max(1, number(root, "capture.storage.max-age-days", def.maxAgeDays(), warnings).intValue()),
+                string(root, "capture.consent-text", def.consentText(), warnings));
     }
 
     private static FrameworkConfig loadFramework(ConfigurationSection root, List<String> warnings) {

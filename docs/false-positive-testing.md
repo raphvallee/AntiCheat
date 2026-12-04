@@ -1,0 +1,563 @@
+# False positive testing: the combined plan
+
+Status: phase 0 (spikes) and phase 1 (Flight Recorder, session mode) are built; the rest is a plan. Branch:
+`feat/player-action-test-suite`.
+
+This document decides how the three ideas from the review (a recorded play map, an automated straight-line course,
+staff-vouched recordings from real players) and the first proposal (`docs/vanilla-test-suite-plan.md`, scripted
+scenarios driven by a client agent) fit together. Short answer: **build all three ideas, on one shared foundation,
+and keep the first proposal as the toolbox they draw from.** Its scripted, mouse-driven scenarios move to an
+optional later module.
+
+## 1. The decision
+
+Every idea produces the same thing: **a recording of what AntiCheat received from a legitimate player**. So the
+foundation is a recorder and a replayer, and the ideas become three sources of recordings.
+
+```
+   SOURCES (who plays)                     FOUNDATION                          OUTPUTS
+   ------------------                      ----------                          -------
+   Proving Ground   (idea 1)  --+
+   humans, vanilla client,      |      +--------------------+
+   purpose-built map            |      |  Flight Recorder   |   traces    +-------------------+
+                                +----->|  (in AntiCheat)    +------------>|  Replay Lab       |---> live FP report
+   The Line         (idea 2)  --+      |  every packet in   |  (.actrace) |  (tests + CLI)    |---> corpus regression in
+   automated, keys only,        |      |  and out, in the   |             |  replays a trace  |     ./gradlew test
+   straight line                |      |  order checks saw  |             |  through the real |---> A/B: new check vs
+                                |      |  it, plus context  |             |  pipeline offline |     every legit trace
+   Vouch            (idea 3)  --+      +--------------------+             +-------------------+
+   real players on real servers,
+   staff marks them legit
+```
+
+Three modules:
+
+| Module | What it is | Lives in |
+|---|---|---|
+| **1. Flight Recorder** | records players' packets and context into trace files: whole sessions, or a rolling buffer that staff can save ("vouch") | AntiCheat itself (production code, off by default) |
+| **2. Replay Lab** | replays traces through the real pipeline without a server: regression tests, reports, A/B comparison of checks | AntiCheat test sources and a CLI task |
+| **3. Proving Ground** | a test server with a purpose-built map for humans (idea 1), and The Line inside it, driven by a keys-only client agent (idea 2) | `e2e/` (test-only plugin, Fabric agent, launcher) |
+
+Idea 3 (vouch) is a feature of module 1, used on real servers. It needs no extra module.
+
+**Recordings are kept only when something flagged** (or a check came close to flagging). A session or a saved
+window without either is deleted, leaving one summary line (2.9). Every stored trace is therefore a false positive candidate (or a cheater),
+never filler.
+
+### 1.1 Why each idea earns its place
+
+| Source | Strength | Weakness | Covered by another source |
+|---|---|---|---|
+| Proving Ground (human) | real human inputs (mouse, timing, habits), everything a vanilla client can do, combat and building included, pure vanilla client | slow, not repeatable, depends on testers being thorough | thoroughness: zone checklists (4.3); repeatability: The Line |
+| The Line (automated) | repeatable, unattended, runs in CI, runs the same course under every network, FPS and server-lag condition, no hard-to-fake mouse movement | only what keys and clicks can do along a straight line: no aim, little combat, little inventory | aim and combat: Proving Ground and Vouch |
+| Vouch (production) | real networks, real hardware, real clients (legit mods included), real plugins and maps, play nobody would script | trust depends on staff judgement, privacy, memory cost | trust: labels, automatic rejection, review (5.3) |
+
+Together they cover the most ground: The Line gives depth and repeatability on movement, the Proving Ground gives
+breadth on everything a human does, Vouch gives the long tail of the real world. The Replay Lab turns every one of
+their recordings into a permanent test that runs in seconds.
+
+### 1.2 One change to idea 1: record on the server, not in the client
+
+Idea 1 suggested a game client that records every packet. Recording inside AntiCheat, on the server, is better:
+
+- testers use the **normal vanilla launcher**, no mod at all, so the client is as vanilla as it gets;
+- the same recorder serves idea 3, where no client mod is possible on real players' machines;
+- it records what AntiCheat **actually received**, in the order and with the timing the checks saw, which is what a
+  false positive depends on. A client-side recording has client timing, before the network changed it;
+- it also records the server's packets as they were sent, and the transactions, which latency compensation needs.
+
+The agent used by The Line is still a client mod, but it only presses keys. It records nothing.
+
+### 1.3 What happens to the first proposal
+
+| Part of `vanilla-test-suite-plan.md` | Now |
+|---|---|
+| Real client only, inputs injected like a keyboard (3.1, 5.1, 5.2) | kept, for the Line agent, keys and clicks only |
+| Humanized mouse model, mouse-driven action programs (5.3, 5.4) | moved to the optional module 4 |
+| Side channel and runner-driven scenarios (4) | dropped; the server-side stage sequences The Line, the launcher only starts processes and collects files |
+| Stage plugin (6) | kept and extended: map generator, zones, checklists, Line sequencer, lag injection |
+| One fresh plot per scenario (6.2) | replaced by the fixed Proving Ground world, reset per zone and per pass |
+| Public events and diagnostics probe (7) | kept; the recorder is now their main user |
+| Oracles and verdicts (9) | kept; computed from traces |
+| Evidence that an action happened (8.3) | kept, for Line segments and zone tasks |
+| Scenario catalog (10) | kept as the source of zone checklists and Line segments |
+| Dimensions and network proxy (11) | kept, for The Line and for testers who want a bad connection |
+| Trace corpus and offline replay (13) | promoted from the last phase to the foundation |
+| Shadow drift (9.2) | moved to module 4, it needs client telemetry |
+| Chaos player (12) | dropped; humans and vouched players give real variety |
+| Canaries (9.4) | kept: canary traces in the corpus, a canary segment on The Line |
+
+## 2. Module 1: Flight Recorder
+
+### 2.1 What a trace contains
+
+One file per recording, `.actrace`: a gzip stream of `ACTRACE`, a format version, then length-prefixed entries
+(`tag | varint length | payload`), in the exact order the main thread processed them. Length prefixes let tools
+skip, count or copy entries without decoding them (trimming, crash scans). Code: `capture/TraceFormat`,
+`TraceEntry`, `TraceCodec`.
+
+| Entry | Content |
+|---|---|
+| `Header` | JSON (`TraceHeader`): format version, plugin version, server version, Minecraft version, server and client protocol, player UUID and name, client brand, source (`session`, `bot`) and labels, consent attestation, `keep-on` and whether near misses were looked for, the full `config.yml` text, Grim bridge running, redactions applied, start and end time, end reason, outcome counts and the first 200 triggers |
+| `Step(step, millis, nanos, tick)` | a pipeline step started with its frozen clock: `JOIN` (the player's data is created), `DRAIN` (the dispatcher drains the inbox), `TICK` (`PlayerDataManager.tick`) |
+| `Input(nanos, record)` | one input as the dispatcher processed it: a decoded `ClientPacket` or `ServerPacket` record, or a Grim bridge `IntegrationInput`, with the time it was received |
+| `Answer(question, argument, value)` | every value the pipeline took from Bukkit instead of packets, through `ServerView` (2.6) |
+| `Event(...)` | every change applied from outside the packets (`ServerEvent`): exemptions from Bukkit events, vehicle moves, VL decay and restore, bypass, Grim availability, config reloads (with the new YAML), lost packets |
+| `Outcome(kind, check, value, detail, millis)` | everything held against the player: flag, near miss, setback, check failure, kick, plus flags suppressed by an exemption |
+| `Note(kind, text)` | free text: tester bookmarks, zones entered, Line segments (phase 2 and 4) |
+| `End(millis, reason)` | the recording ended normally (`quit`, `stopped`, `rejoined`, `shutdown`); a trace without it was cut off |
+| `Keyframe(...)` | rolling buffers only, phase 5: a snapshot to start a replay from the middle of a session (2.4) |
+
+`./gradlew traceDump --args="<file>"` prints any trace as JSON lines; `./gradlew traceReport --args="<file>"` writes
+an HTML page with the header, a speed timeline and, for every trigger, everything processed in the 2 s before it.
+
+### 2.2 Where it hooks in
+
+- **Order and ticks**: `PlayerDataManager.create` (join), `PacketInputDispatcher` (each input as it drains the
+  inbox on the main thread) and `PlayerDataManager.tick`. This is exactly the order and the tick boundaries the
+  checks saw.
+- **Server reads**: every Bukkit read of the pipeline goes through the player's `ServerView` (2.6), which passes
+  each answer to the recording.
+- **Outside changes**: `PlayerData.apply(ServerEvent)` records an event, then applies it.
+- **Encoding** on the main thread, as each entry happens (the values must be the ones the checks saw: chunk
+  sections, for one, are changed later by block updates), into a small buffer handed off once a second or every
+  64 KB. **Compression and disk writes** run on one background thread (`TraceStore`), never on Netty or the main
+  thread. Players not recorded cost one null check per step.
+
+### 2.3 Recording modes
+
+| Mode | Started by | Records | Used for |
+|---|---|---|---|
+| Session | joining a server with `capture.sessions` on (the test map): after the consent dialog for real players (2.10), at once for bots | everything from the join to the quit, streamed to a temporary file | the Proving Ground, The Line |
+| Watch | `/ac watch <player>`, or GUI | a rolling buffer, default 5 minutes, with keyframes | staff observing a player before vouching |
+| Background | config `capture.background-seconds` (default 0, off) | a short rolling buffer for every player, for example 60 s | catching a false positive nobody expected |
+
+Session mode has two kinds of players:
+
+- **Bots**: our own scripted client (the Line agent, 4.4) joins the test map and plays its program. Bots are
+  recognised by name from `capture.bots` (the launcher sets it on its throwaway server) and never see the dialog.
+- **Real players**: anyone who joins the test map is asked, before entering the world, to confirm that they use a
+  vanilla client and no cheats (2.10). Only a player who confirmed is recorded.
+
+Whatever the mode, a recording is kept only if something flagged in it (2.9). Triggers that save a rolling buffer:
+
+- **Vouch**: `/ac vouch <player> [minutes] [note]`, or the GUI button: saves the window as `staff-vouched` if it
+  holds a flag.
+- **False positive button**: alerts get a clickable `[FP]`. Clicking it saves the window around that flag as
+  `reported-fp`, flag included.
+- **Wrongful kick check**: optionally, when AntiCheat punishes a player, the last 60 s are saved as `auto-punish`,
+  so a player's "I got kicked for nothing" can be checked.
+
+### 2.4 Keyframes (rolling buffers only)
+
+A replay normally starts from a join, where the pipeline starts from scratch anyway. A rolling buffer starts in the
+middle of a session, so it needs a starting state:
+
+- every 30 s the recorder writes a keyframe: the client view (`ClientPlayer`, `ClientInventory`, the tracked
+  entities, the chunks within 4 chunks of the player) and the position;
+- a saved window starts at its oldest keyframe;
+- the replay loads the keyframe as if the player had just joined with that view, applies the join exemption, and
+  ignores flags during a 2 s warm-up.
+
+Sessions recorded from the join never need keyframes, which is why session mode comes first (section 8). Asking
+real players for consent before they enter the world (2.10) is what lets their sessions start at the join too.
+
+### 2.5 Raw packets versus decoded records
+
+Decided by the phase 0 spike: **traces store decoded records only**, with our own versioned codec
+(`TraceCodec`), no raw bytes. PacketEvents 2.14 cannot rebuild its wrappers from stored bytes without a live
+channel: decoding needs the API's netty manager and the per-user registries the server synced to that client.
+
+Consequences:
+
+- a check that needs a packet the capture ignores today (`ClientPacket.Other`) cannot get it from old traces: the
+  capture must learn the packet first, and only traces recorded after that carry it;
+- records are written by name where PacketEvents types appear (entity, potion and item types, block state ids in
+  chunk sections), so reading a trace offline needs a PacketEvents instance with its registries:
+  `replay/OfflinePacketEvents` in the test sources provides one, without a server;
+- item stacks keep their type and amount only, not their components.
+
+### 2.6 What replay needs from the framework
+
+Built in phase 1 (`server/` package): every read of live Bukkit state or of the clock by the pipeline goes through
+one interface, `ServerView`. Live, `BukkitServerView` runs the read and hands the answer to the recording; in
+replay, the recorded answer is served back instead. The world is therefore never needed offline: what the server
+said about a block, an entity or the player is in the trace.
+
+| Read | Where | How |
+|---|---|---|
+| wall clock and server tick | everywhere (`ExemptionManager`, `Check.flag`, listeners) | frozen once per step, recorded in the `Step` entry |
+| the player as their data is created | `PlayerData`, `ClientStateProcessor.initialize` | answer `JOIN`: game mode, abilities, health, pose, effects, brand, held slot, inventory |
+| live states (game mode, flying, gliding, vehicle, swimming, riptide) | `ExemptionManager.refresh` | answer `LIVE` |
+| `isInsideVehicle()` after a drain | `PacketInputDispatcher.finishDrain` | answer `IN_VEHICLE` |
+| what the server world says about a move (ground, ice, liquids, effects, speed attribute) | `MovementListener`, `MovementTracker` | answer `MOVE` |
+| attack target position, box, ping, reach | `CombatListener` | answer `ATTACK` |
+| server attributes, entity sizes, usable items | `ClientPlayer`, `ClientEntities`, `ClientStateProcessor` | answers `ATTRIBUTE`, `ENTITY_SIZE`, `USABLE_ITEM` |
+| setback teleport accepted | `PacketInputDispatcher.applySetback` | answer `SETBACK` (replay never teleports) |
+| world fallback for chunks the client view lacks | `ClientWorld` | answer `SERVER_BLOCK` (block data needs a server: recorded, but a replay that needs it says so) |
+| exemptions and other changes from Bukkit events | `ExemptionListener`, `MovementListener`, commands, config reload | `ServerEvent` entries |
+
+`framework.client-world` does not need to be on to record: collisions come from the answers, not from replaying
+the chunks.
+
+### 2.7 Privacy and safety
+
+Traces hold everything a player sent. Defaults:
+
+- **Redacted at record time** (`capture/Redaction`): chat message text, every command argument (auth plugins put
+  passwords there: `/login`, `/register`), tab completion text after the command name, book titles, anvil rename
+  text. Each character becomes `*`, so the packet type, the text length and the timing stay. Sign and book page text
+  is never captured in the first place.
+- Real players on the test map are told they will be recorded, and must agree, before anything is recorded (2.10).
+- Op only: `anticheat.record`, `anticheat.vouch` (default op).
+- Stored locally only: `plugins/AntiCheat/traces/inbox/`, with a total size cap and a maximum age. Nothing is ever
+  uploaded.
+- Export pseudonymises UUID and name (`traceExport --anonymize`).
+- Memory: per-player and global caps on rolling buffers, compressed segments; when a cap is hit, the oldest
+  segment is dropped with a console warning. Phase 1 measures real sizes before any default other than "off" ships.
+
+### 2.8 Commands and GUI
+
+- Built (phase 1, permission `anticheat.record`): `/ac sessions` (running recordings: who, labels, since when,
+  triggers so far, size, a `[stop]` button), `/ac record stop <player>` (end a recording early, same keep rule),
+  `/ac traces` (kept traces newest first, with labels, age, size and triggers, a `[delete]` button),
+  `/ac traces delete <file>`.
+- Phase 5: `/ac watch <player> [minutes]`, `/ac vouch <player> [minutes] [note]`.
+- Player menu (`gui/PlayerMenu`): *Watch (keep 5 min)*, *Vouch legit (save)*, *Save as suspected false positive*,
+  with the recording state shown on the player's icon.
+- Alerts: the `[FP]` button (2.3).
+
+### 2.9 Keep only what flagged
+
+A trigger is anything AntiCheat holds against the player: a flag (experimental checks included), a setback, a kick
+by AntiCheat, a check failure (a check that threw), or a near miss (a check's buffer reached 75 percent of its
+max). `capture.keep-on: flags-and-near-misses` is the default; `flags` ignores near misses to save storage. Near
+misses count because a check that came close on a good connection is the one that flags on a worse one.
+
+- **Sessions** stream to `traces/tmp/<id>.actrace.part`, so memory stays flat however long the session. At the quit:
+  - no trigger: the file is deleted;
+  - a trigger: the file is trimmed 30 s after the last trigger (the start stays, the replay needs the join), moved
+    to `traces/inbox/`, and staff with alerts on get a message naming it.
+- **Rolling buffers**: a vouch saves only a window that holds a trigger; otherwise it answers "nothing flagged in the
+  last 5 minutes, nothing saved". The `[FP]` button and the wrongful kick check always have one.
+- **Bots**: the launcher first replays every trace with the same jar for the fidelity check (3.2), then deletes the
+  clean ones.
+- **Summary line**: every session leaves one line in `traces/sessions.log`: start, source, player, labels,
+  duration, ticks, inputs, triggers, end reason, and the result (`clean`, or `kept file=...`). A few bytes, and still
+  the record of how much vanilla play passed. Zones, Line segments and checklist progress join it in phases 2
+  and 4.
+- **Crash**: on startup, leftover `.part` files are kept (labelled `crashed`, trimmed the same way) if they contain a
+  trigger, deleted otherwise. Part files are gzip with a sync flush every second, so a crash loses at most the last
+  second.
+- **Storage**: kept traces older than `capture.storage.max-age-days`, then the oldest above
+  `capture.storage.max-total-mb`, are deleted at startup and after each kept trace.
+
+Consequence: the corpus is made only of past false positives, each of which must replay clean once fixed. There is
+no archive of clean play, so a brand new check is measured on fresh data: a Line run and a short session on the
+test map with the new build.
+
+### 2.10 Consent dialog
+
+Real players on the test map confirm before they are recorded:
+
+- **When**: in the configuration phase, before the player enters the world. Paper's
+  `AsyncPlayerConnectionConfigureEvent` holds the connection until the answer arrives; the dialog is a Paper
+  confirmation dialog (`DialogType.confirmation`, `canCloseWithEscape(false)`) whose two buttons send custom click
+  actions, answered in `PlayerCustomClickEvent`. Since it happens before the join, the session starts at the join
+  with the full state, and the click never reaches the checks (capture starts with play packets).
+- **Text** (configurable): "This server records your gameplay to find anticheat false positives. Confirm that you
+  use an unmodified vanilla Minecraft client: no mods, no modded launcher clients, no cheats." It also shows the
+  client brand the client reported.
+- **Buttons**: *I confirm, record me* and *Do not record me*. No answer within 60 s counts as no.
+- **Yes**: the player joins and is recorded. The trace header stores the attestation: player, time, text version,
+  reported brand.
+- **Every join**: the question is asked at each join, not remembered, because the attestation is about the client
+  used for that session.
+- **No**: the player joins unrecorded (a chat line says so) and can rejoin to be asked again.
+  `capture.require-consent: true` disconnects them instead, for a test-only server.
+- **Brand**: if the reported brand is not `vanilla`, the dialog says so. The session is still recorded, labelled
+  `tester-modded` instead of `verified-vanilla`, so false positives caused by legit mods (Sodium, other launchers)
+  are caught too and weighed separately. `capture.allow-non-vanilla-brand: false` refuses to record them instead. A
+  brand can be faked, so the label only sorts honest players; the attestation is what counts.
+
+### 2.11 Watching a kept trace (AdvancedReplay, deferred)
+
+Requested: watch the recorded play of a kept trace in game, from the GUI, through the AdvancedReplay plugin
+(softdepend: start an AdvancedReplay recording with each session, save it only when the trace is kept, store its
+name and start time in the trace header; a *Recordings* menu lists kept traces and their flags, and clicking a flag
+plays the replay from 5 s before it).
+
+Deferred until the other phases are done: AdvancedReplay 1.8.19 lists Minecraft versions up to 26.1.2 and needs
+ProtocolLib, so its compatibility with Paper 26.3 must be tested first.
+
+## 3. Module 2: Replay Lab
+
+### 3.1 The replay harness
+
+`ReplayHarness` builds a `PlayerData` with the recorded `Clock` and `ServerView`, then walks the trace: each
+`DrainStart` drains the recorded inputs through the same dispatch code, each `ServerTick` runs the same tick code,
+each `Context` entry is applied where it was recorded. Checks run unchanged. Output: every flag, setback, check
+failure, plus per-tick buffers and exemptions for reports.
+
+### 3.2 Fidelity rule
+
+Replaying a trace with the plugin build that recorded it must reproduce the live outcome exactly: same flags, same
+VL, same setbacks (the outcome is in the trace's `Mark` entries). A difference means the harness misses an input,
+and the replay result cannot be trusted.
+
+This is checked continuously: every run of The Line replays its own fresh traces with the same jar and compares.
+
+### 3.3 Uses
+
+- **Corpus regression** (`VanillaCorpusTest`, JUnit, part of `./gradlew test`): every promoted trace (each one a
+  past false positive) must replay with zero flags, no check failure and no near miss above 75 percent of a check's
+  buffer once its fix is in. False positives not fixed yet are quarantined with an issue link and an expiry date.
+- **Report**: `./gradlew replay --args="<trace> [--check SpeedA]"` writes an HTML timeline: position, speed, ground
+  state, exemption bands, buffer per check, transactions and ping, zone and segment marks, every flag with the 2 s
+  of packets before it. This answers "what packets triggered it".
+- **A/B comparison**: `./gradlew replayCompare --args="--before <jar or commit> --after <working tree>"` replays the
+  whole corpus with both and prints false positives per check and per trace for each. Clean play is not archived
+  (2.9), so a new check is also run on fresh data before it ships: a Line run and a short test map session.
+- **Canaries**: the corpus keeps a few traces that must flag (a recorded protocol bot cheating), so a replay that
+  silently stopped flagging fails the build.
+
+### 3.4 Corpus
+
+- Labels, in order of trust: `verified-vanilla` (Proving Ground with a vanilla client, The Line), `tester-modded`
+  (Proving Ground with a modded client), `staff-vouched`, `reported-fp`, `suspect` (never used as legit).
+- Only flagged recordings exist, so every new trace is either a false positive or a cheater (or a bot artifact);
+  the review decides which.
+- New traces land in the server's inbox. A developer looks at the replay report, then promotes them:
+  `./gradlew corpusPromote --args="<trace> verified-vanilla"` copies them into `src/test/resources/corpus/`.
+- Git LFS for the corpus once it grows past a few megabytes (decision in section 10).
+- When Minecraft's protocol changes, traces keep their protocol version. The Line re-records its part
+  automatically; human traces are decoded with PacketEvents' support for the old version where possible, otherwise
+  retired.
+
+## 4. Module 3: Proving Ground
+
+A test server and a purpose-built world, generated from code and structure templates kept in git (never a world
+save), by a test-only plugin, the **stage**. Humans play its zones (idea 1); The Line runs through it (idea 2).
+
+### 4.1 Server profiles
+
+| Profile | For | Settings |
+|---|---|---|
+| `provingGround` | human testers | online mode on (real accounts), testers op, AntiCheat with `capture.sessions` on (consent dialog, 2.10), alerts on, punishments and setbacks off (one false positive must not hide the next), Grim optional as an independent witness |
+| `line` | The Line, unattended | everything from the first proposal's 6.1: throwaway directory, free port, offline mode bound to 127.0.0.1, game rules set through the API; the bot joins without a dialog, a local human can join too and gets the dialog |
+
+### 4.2 The map
+
+A hub with signposted zones. Each zone covers one or more families of the catalog
+(`vanilla-test-suite-plan.md`, section 10):
+
+| Zone | Catalog families | Content |
+|---|---|---|
+| Surfaces museum | GL-08, GL-12, GL-14 to GL-16, JV-03, JV-04 | rows of every walkable block and fractional height; ice lanes with and without ceilings |
+| Parkour tower | JV-01 to JV-09 | gaps 1 to 4, neo, ladder jumps, head hitters, trapdoor jumps |
+| Climbing tower | CL-01 to CL-04 | ladders, every vine, scaffolding, powder snow |
+| Water world | FD-01 to FD-10 | deep pool, currents, waterfalls, bubble columns, waterlogged blocks, lava pool |
+| Drop tower | FL-01 to FL-06 | heights 3 to 60, every soft landing, clutch platforms |
+| Launch pad | SD-04 to SD-08, SD-13 | pistons, slime launchers, wind charges, jump pads (stage velocity), TNT bunker, riptide pool under a roof of rain-world |
+| Elytra canyon | EF-01 to EF-04 | launch tower, fireworks dispenser, rings, landing strips |
+| Flight deck | EF-05 to EF-09 | game mode and flight buttons (the stage reacts to vanilla buttons) |
+| Garage | VH-01 to VH-09 | boat lake and blue-ice track, rail loop, horse paddock, strider lava, camel track |
+| Arena | CB-01 to CB-13, PV-01 to PV-05 | dummy mobs at marked distances, moving mob pens, odd hitbox gallery, PvP pit |
+| Build yard | BI-01 to BI-17 | mining wall of every block, bridging lane over the void with a net, pillar zone, protected blocks |
+| Workshop | IU, IN, UI families | every container and interactable, item tables |
+| Effects lab | GL-09 to GL-11, FD-06 | buttons for every effect and movement attribute |
+| Gateways | LC-03 to LC-05, LC-09, LC-10 | portals, death pit, world border yard |
+| The Line | most movement families | section 4.4; humans can walk it too |
+
+### 4.3 How a tester session works
+
+1. Join with the vanilla launcher, no mods. Before the world loads, a dialog asks you to confirm a vanilla client
+   and no cheats (2.10). Once you confirm, the recorder starts a session.
+2. Entering a zone shows its checklist on the sidebar: tasks taken from the catalog ("ride a boat 20 blocks on
+   blue ice", "land on slime from 20 blocks"). The stage ticks a task off on its own when it sees the evidence
+   (events, positions), and writes a `Mark` into the trace.
+3. Any flag shows in chat at once, with a *Bookmark* button; `/pg note <text>` adds a note at that point.
+4. `/pg reset` rebuilds the current zone and refills its kit. `/pg tag net=poor` records conditions, for a tester
+   who joined through the latency proxy (`./gradlew pgProxy -Pnet=poor`).
+5. On quit, a session where nothing flagged is deleted and leaves one summary line (2.9). A session with flags is
+   kept, trimmed, and labelled `verified-vanilla` (vanilla brand, no Grim flag) or `tester-modded` (any other
+   brand). `/pg summary` shows: flags found (each a false positive candidate, with zone,
+   task and the replay report link) and checklist coverage per zone.
+
+### 4.4 The Line
+
+A straight lane running east, 5 blocks wide, cut into **segments** separated by 4-block **reset pads**. Each
+segment is one edge case. The player always faces east.
+
+- **No mouse movement, ever.** When a segment needs another pitch (bridging and pillaring need to look down), the
+  stage sets it with the teleport that starts the segment. Server-set rotation is what any plugin teleport does;
+  the reset pad absorbs the teleport exemption before the segment starts.
+- **Keys and clicks only**: forward, left, right, jump, sneak, sprint, hotbar keys, attack and use clicks (placing a
+  boat, firing a firework, hitting a mob straight ahead).
+- **Position-triggered inputs**: "tap jump when x reaches the edge minus 0.3", "hold sneak from x = 412". Never
+  fixed tick counts (the riptide and elytra lessons).
+- **Reset pads**: the agent releases every key and stands still for 10 ticks, so every segment starts from rest and
+  every flag belongs to one segment.
+
+Segments (first set, each an id from the catalog):
+
+| Group | Segments |
+|---|---|
+| Surfaces | every walkable block, fractional heights, stairs and slabs up and down, fences and walls to jump |
+| Ice | ice, packed, blue; open and under a 2-block ceiling |
+| Slow and bouncy | soul sand, honey, cobweb, berry bush, powder snow, slime, beds, magma |
+| Jumps | gaps 1 to 4 with position-triggered jumps, head hitter tunnel, step-up rows |
+| Climbing | a ladder wall walked into with forward held, vines, scaffolding walked through |
+| Fluids | wading strip, deep water crossing with jump held, bubble column up into an air pocket, current conveyor, lava strip with fire resistance |
+| Falls | drop shafts of 3, 10 and 20 blocks into water, hay, slime, ground |
+| Server pushes | piston and slime launchers on tripwires, dispensers firing arrows and wind charges, a mob gauntlet (zombies in side pens), a TNT chamber with Resistance, stage jump pads, a mid-segment teleport |
+| Conditions | food dropping to 6 during a sprint, Speed II, Jump Boost II, Slowness, scale and step height attributes, each applied by the stage on the pad |
+| Vehicles | place a boat on a blue ice strip, ride, sneak out; minecart rail section |
+| Flight | climb a ladder tower, jump, glide down a canyon, fire fireworks with the use key |
+| Wet line | riptide segments, run as a separate pass in the rain world |
+| Canary | one segment where the agent's canary path sends an impossible pitch: `BadPacketsA` must flag, or the run aborts |
+
+**Passes**: the stage runs the whole Line several times per run, one input style each: walk, sprint, sprint jump,
+sneak, jump spam, diagonal (forward plus left or right), auto-jump on, toggle sprint on. Segments with their own
+program (boats, gaps) override the style.
+
+**Who does what**:
+
+- The **stage** sequences everything server side: pass list, conditions per pass and per segment, teleports, end
+  detection, results file. There is no control traffic in the Minecraft connection and no side channel.
+- The **agent** (Fabric client mod) holds one table of segment programs and runs the one matching where it stands.
+  Input enters like a physical keyboard and mouse buttons (first proposal, 5.1 and 5.2), so screens and key
+  routing stay vanilla. Pre-seeded options, join watchdog and one adapter class for Minecraft's API (first proposal,
+  5.6).
+- The **launcher** (Gradle task) builds the throwaway server, starts the proxy, the server and one or more clients
+  (parallel lanes for concurrency), waits for the results file, replays every trace with the same jar (3.2),
+  deletes the clean ones (2.9) and writes the report.
+
+**Verdict per segment and pass** (first proposal, section 9, computed from the trace):
+
+- `FAIL`: any flag, setback, kick or check failure from AntiCheat;
+- `WARN`: near miss (buffer at 75 percent of max), weak coverage (the checks that matter were exempt for most of the
+  segment), flags suppressed by an exemption;
+- `INVALID`: no evidence the segment happened (speed reached, height gained, velocity received, glide started),
+  the player did not reach the next pad in time, Grim's offset above 0.001 or a Grim flag, a vanilla correction
+  ("moved wrongly");
+- `PASS` otherwise.
+
+**Matrix** (first proposal, section 11): passes times network profiles (proxy), client FPS caps and freezes, server
+lag injected by the stage, Grim absent or present, AntiCheat configuration. Smoke: one sprint jump pass, no lag,
+a few minutes. Nightly: every pass under `lan`, `average`, `poor`, with and without Grim.
+
+## 5. Vouch in practice (idea 3)
+
+### 5.1 The staff flow
+
+1. A staff member watches a player they believe is legit: `/ac watch <player>` or the GUI. The rolling buffer is now
+   5 minutes for that player.
+2. They decide the player is legit: `/ac vouch <player> 5 "known player, survival build session"` or the GUI
+   button.
+3. If AntiCheat flagged that player inside the window, the window is saved as a `staff-vouched` trace with who
+   vouched and the note, and each flag in it is a strong false positive candidate with a full recording. If nothing
+   flagged, nothing is saved and the command says so (2.9).
+4. Separately, any staff member seeing a suspicious alert clicks `[FP]` on it to save the window around it.
+
+### 5.2 What vouched traces are best at
+
+False positives only real players produce. Real mice: aim and rotation checks, which The Line cannot exercise and
+testers only partly. Real networks and machines: timing problems no proxy profile imitates exactly. Legit client
+mods (Sodium, minimaps, other launchers): false positives real servers would actually see.
+
+### 5.3 Keeping the corpus honest
+
+A vouch is a human judgement, and a closet cheater vouched by mistake would teach the corpus that cheating is legit.
+So:
+
+- the trace records who vouched, when, and the client brand;
+- a window is rejected automatically if Grim flagged the player in it, or if a check marked high-confidence flagged
+  (packet checks such as `BadPacketsA`, which a vanilla client cannot trigger);
+- vouched traces enter the corpus only after a developer reviews the replay report;
+- corpus results are reported per label, so a false positive seen only in `staff-vouched` traces is weighed
+  differently from one seen in `verified-vanilla` traces.
+
+## 6. Coverage: which source covers what
+
+| Area | The Line | Proving Ground | Vouch | Module 4 (optional) |
+|---|---|---|---|---|
+| Ground movement, surfaces, collisions | main | yes | yes | |
+| Jumps, parkour, steps | main (straight gaps) | main (any angle) | yes | |
+| Falls, climbing, fluids | main | yes | yes | |
+| Server-driven motion (knockback, explosions, pistons, launches) | main | yes | some | |
+| Effects and attributes | main | yes | rare | |
+| Vehicles, elytra | straight sections | main | yes | |
+| Combat, reach, hitboxes | targets straight ahead only | main | main | automated aim |
+| Rotation and aim heuristics | no (fixed camera) | yes | main | humanized mouse |
+| Building, mining, interaction | pillar and bridge only | main | main | |
+| Inventory, containers, UI packets | little | main | main | |
+| Network, FPS, server lag | main (every condition) | via proxy | real | |
+| Legit client mods | no | `tester-modded` | main | |
+| Repeatable, in CI | yes | no (replayed in CI) | no (replayed in CI) | yes |
+
+Module 4 is the scripted, mouse-driven scenario agent from `vanilla-test-suite-plan.md`. Build it only if the
+corpus shows gaps the three sources leave, most likely automated combat with aim.
+
+## 7. Repository layout
+
+```
+src/main/java/me/raph/anticheat/
+  capture/      Flight Recorder: recorder, sessions and consent dialog, keep rule, ring buffers, keyframes,
+                trace writer, redaction, vouch
+  api/          public events (violation, setback, check failure, kick)
+  (Clock and ServerView seams where 2.6 lists them)
+src/test/java/me/raph/anticheat/replay/
+                ReplayHarness, VanillaCorpusTest, replay and compare tasks
+src/test/resources/corpus/
+                promoted traces by label (Git LFS once large)
+e2e/            separate Gradle build, so the plugin build never configures Fabric Loom
+  stage/        test-only Paper plugin: map generator, zones, checklists, Line sequencer, lag injection
+  agent/        Fabric client mod: keys and clicks, segment programs, canary path
+  launcher/     starts proxy, server and clients for The Line; collects traces and results
+  proxy/        latency proxy, also usable alone by testers
+  world/        structure templates (.nbt), zone and Line layouts, catalog.yml
+```
+
+## 8. Phases
+
+Ordered so the Proving Ground is playable early, and every recording made from then on stays useful.
+
+| Phase | Content | Done when | Size |
+|---|---|---|---|
+| 0. Spikes | raw packet decoding offline with PacketEvents (2.5); trace size and memory for walking, flying and chunk-heavy play; the agent pressing keys and clicks in a 26.3 client, unfocused | each open point has an answer written down | S |
+| 1. Recorder, session mode (built) | `ServerView` and clock seams (2.6), trace format v1, hooks (2.2), session mode with the consent dialog and bot allowlist, keep-only-on-flag with temporary files, trimming, crash recovery and `sessions.log` (2.9, 2.10), `/ac sessions`, `/ac traces`, redaction, `traceDump`, `traceReport` (no replay yet) | a session with a flag gives a trace and a page with every flag and the packets before it; a clean session leaves only its summary line | M |
+| 2. Proving Ground v1 | stage plugin, map generator, first zones (surfaces, parkour, ice, water, drops, launch pad, arena dummies, build yard), checklists, bookmarks, `/pg summary` | you can play a full session on the test map and get a false positive report | M |
+| 3. Replay Lab | replay `ServerView` serving recorded answers, `ReplayHarness`, fidelity test, `VanillaCorpusTest`, `replay`, `replayCompare`, corpus promotion, canary traces | traces from phase 2 replay with the exact live outcome; `./gradlew test` runs the corpus | M |
+| 4. The Line | agent, Line layout with the first 30 segments, passes, stage sequencer, launcher, verdicts, Grim and vanilla validity oracles, self-replay fidelity check | `./gradlew -p e2e line` runs unattended and writes verdicts | M |
+| 5. Vouch | rolling buffers, keyframes, watch, vouch, GUI buttons, `[FP]` alert button, auto-punish saves, caps, retention, trust labels and automatic rejection | a vouch over a window with a flag produces a trace that replays (after warm-up) with the live outcome; a vouch over a clean window saves nothing | L |
+| 6. Conditions and CI | proxy profiles, client FPS and freezes, server lag, matrix, all Line segments and remaining zones; CI: corpus on every pull request, Line smoke on relevant ones, Line matrix nightly | the nightly matrix runs and posts its report | M |
+| 7. Optional | module 4, older clients through ViaVersion, more zones | as needed | L |
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| A Bukkit read the seams missed makes replays differ from live | the fidelity rule (3.2), checked on every Line run |
+| PacketEvents cannot decode stored bytes offline | confirmed in phase 0: traces store decoded records (2.5) |
+| Rolling buffers cost too much memory in production | measured in phase 0 and 1; off by default; watch mode per player; caps |
+| Keyframes are complex | needed only for rolling buffers (phase 5); sessions from join need none |
+| A cheater gets vouched | trust labels, automatic rejection, review before promotion (5.3) |
+| Passwords or private messages end up in traces | redaction at record time, op-only, local storage, pseudonymised export (2.7) |
+| Testers skip parts of the map | zone checklists with automatic ticks and coverage in `/pg summary` |
+| The corpus grows too large for git | curation, compression, Git LFS or a separate repository |
+| A Minecraft update changes the protocol | protocol version in every trace; The Line re-records itself; old human traces decoded where PacketEvents allows |
+| Line segments pass because the action never happened | evidence per segment; missing evidence is `INVALID` |
+| No archive of clean play to test a new check against | fresh Line runs and short test map sessions on demand; `sessions.log` keeps the record of clean coverage; near misses are kept, so the closest calls stay available |
+| A player confirms vanilla but cheats | their flags are kept and reviewed like any other, the review tells a cheat from a false positive, and the attestation is stored |
+| A crash leaves half-written sessions | `.part` files are resolved on startup (2.9) |
+
+## 10. Decisions needed
+
+1. **Background buffer in production**: off by default with per-player watch (recommended until phase 1 measures
+   the cost), or a short buffer for everyone?
+2. **Corpus storage**: in this repository with Git LFS, or a separate repository?
+3. **CI target** for The Line: GitHub-hosted Linux with a virtual display, or a self-hosted runner.
+
+Decided: experimental checks count like any other (their flags keep recordings and fail runs); near misses keep
+recordings; players who decline the dialog join unrecorded; non-vanilla brands are recorded as `tester-modded`.

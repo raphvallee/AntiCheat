@@ -92,6 +92,7 @@ public final class PlayerDataManager {
         PlayerData previous = players.put(player.getUniqueId(), data);
         if (previous != null) {
             previous.markRemoved();
+            endRecording(previous, "rejoined");
         }
         // TODO(decision): logged at info so leaks are easy to spot while testing; lower to debug once stable.
         plugin.getSLF4JLogger().info("Created data for {} ({} tracked)", player.getName(), players.size());
@@ -105,6 +106,7 @@ public final class PlayerDataManager {
         PlayerData data = players.remove(player.getUniqueId());
         if (data != null) {
             data.markRemoved();
+            endRecording(data, "quit");
             connections.remove(data.uuid(), data.connection());
             Map<String, Double> vl = data.vlSnapshot();
             if (!vl.isEmpty()) {
@@ -112,6 +114,20 @@ public final class PlayerDataManager {
             }
         }
         plugin.getSLF4JLogger().info("Removed data for {} ({} tracked)", player.getName(), players.size());
+    }
+
+    private static void endRecording(PlayerData data, String reason) {
+        TraceSink sink = data.server().sink();
+        if (sink != null) {
+            sink.end(reason);
+        }
+    }
+
+    /**
+     * Whether a prediction engine (the Grim bridge) is installed.
+     */
+    public boolean isPredictionAvailable() {
+        return predictionAvailable;
     }
 
     private void restoreVl(PlayerData data) {
@@ -183,6 +199,7 @@ public final class PlayerDataManager {
     public void clear() {
         for (PlayerData data : players.values()) {
             data.markRemoved();
+            endRecording(data, "shutdown");
         }
         players.clear();
         savedVl.clear();

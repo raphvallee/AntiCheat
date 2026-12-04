@@ -77,6 +77,17 @@ public final class AlertManager {
     }
 
     /**
+     * Sends {@code message} to every staff member with alerts on, without rate limit. Main thread only.
+     */
+    public void notifyStaff(Component message) {
+        for (Player staff : plugin.getServer().getOnlinePlayers()) {
+            if (staff.hasPermission(PERMISSION) && !alertsOff.contains(staff.getUniqueId())) {
+                staff.sendMessage(message);
+            }
+        }
+    }
+
+    /**
      * Toggles alerts for {@code staff}. Returns {@code true} when alerts are now on.
      */
     public boolean toggle(UUID staff) {

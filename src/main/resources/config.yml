@@ -68,3 +68,29 @@ framework:
 logging:
   # Append every violation to plugins/AntiCheat/violations.log
   file: true
+
+# Flight recorder: records what players send, to find false positives (see docs/false-positive-testing.md).
+# A recording is kept only if something was held against the player (a flag, setback, kick or check failure,
+# and near misses if keep-on says so); clean recordings are deleted and leave one line in
+# plugins/AntiCheat/traces/sessions.log. Kept traces go to plugins/AntiCheat/traces/inbox/.
+capture:
+  # Record every player from join to quit. For test servers: real players must first confirm, in a dialog,
+  # that they use a vanilla client and no cheats. Players who decline join unrecorded.
+  sessions: false
+  # What keeps a recording: "flags" (flags, setbacks, kicks, check failures) or "flags-and-near-misses"
+  # (also a check's buffer reaching 75 percent of its max).
+  keep-on: flags-and-near-misses
+  # Disconnect real players who decline the dialog instead of letting them in unrecorded.
+  require-consent: false
+  # Record players whose client brand is not "vanilla" (labelled tester-modded). When false they join unrecorded.
+  allow-non-vanilla-brand: true
+  # Names of scripted test clients (The Line bot): recorded without the dialog.
+  bots: []
+  # A kept session is cut this many seconds after the last flag (its start is always kept).
+  trim-after-seconds: 30
+  storage:
+    # Kept traces above this total size are deleted, oldest first.
+    max-total-mb: 2048
+    # Kept traces older than this are deleted.
+    max-age-days: 30
+  consent-text: "This server records your gameplay to find anticheat false positives. Confirm that you use an unmodified vanilla Minecraft client: no mods, no modded launcher clients, no cheats."

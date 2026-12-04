@@ -6,6 +6,8 @@ import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.settings.PacketEventsSettings;
 import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import me.raph.anticheat.capture.CaptureManager;
+import me.raph.anticheat.capture.ConsentListener;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.command.AntiCheatCommand;
 import me.raph.anticheat.config.ConfigManager;
@@ -16,6 +18,7 @@ import me.raph.anticheat.integration.grim.GrimIntegration;
 import me.raph.anticheat.integration.grim.GrimStatus;
 import me.raph.anticheat.listener.*;
 import me.raph.anticheat.network.ConnectionManager;
+import me.raph.anticheat.server.Outcome;
 import me.raph.anticheat.violation.AlertManager;
 import me.raph.anticheat.violation.PunishmentManager;
 import me.raph.anticheat.violation.ViolationHandler;
@@ -36,6 +39,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
     private ViolationHandler violationHandler;
     private @Nullable GrimIntegration grim;
     private GuiManager gui;
+    private @Nullable CaptureManager capture;
     private final List<PacketListenerCommon> packetListeners = new ArrayList<>();
 
     @Override
@@ -59,6 +63,12 @@ public final class AntiCheatPlugin extends JavaPlugin {
         violationHandler = new ViolationHandler(this, config::get, alerts, punishments);
         ConnectionManager connections = new ConnectionManager();
         dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, registry, connections);
+        // Before any player data is created, so recovery of crashed traces runs before new recordings start.
+        CaptureManager capture = new CaptureManager(this, config::get, config::yaml, dataManager, alerts,
+                getDataFolder().toPath().resolve("traces"));
+        this.capture = capture;
+        capture.start();
+        dataManager.setJoinHook(capture);
 
         MovementListener movement = new MovementListener(dataManager);
         PacketInputDispatcher packetInputs = new PacketInputDispatcher(dataManager, movement,
@@ -69,8 +79,15 @@ public final class AntiCheatPlugin extends JavaPlugin {
         plugins.registerEvents(movement, this);
         plugins.registerEvents(new ExemptionListener(dataManager), this);
         plugins.registerEvents(new TransactionListener(dataManager), this);
+        plugins.registerEvents(new ConsentListener(capture, config::get, getSLF4JLogger()), this);
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
-                new PacketLimiterListener(this, connections, config::get), PacketListenerPriority.LOWEST));
+                new PacketLimiterListener(this, connections, config::get, player -> {
+                    PlayerData data = dataManager.get(player);
+                    if (data != null) {
+                        data.outcome(new Outcome(Outcome.Kind.KICK, "", 0.0, "packet limit",
+                                System.currentTimeMillis()));
+                    }
+                }), PacketListenerPriority.LOWEST));
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
                 new PacketCaptureListener(connections, config::get), PacketListenerPriority.MONITOR));
 
@@ -83,7 +100,8 @@ public final class AntiCheatPlugin extends JavaPlugin {
         gui = new GuiManager(this, dataManager, alerts, config, registry);
         plugins.registerEvents(new MenuListener(gui), this);
 
-        AntiCheatCommand command = new AntiCheatCommand(dataManager, alerts, config, gui, grim::status);
+        AntiCheatCommand command = new AntiCheatCommand(this, dataManager, alerts, config, gui, grim::status,
+                capture);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
                 event -> event.registrar().register(command.build(), "AntiCheat management command"));
 
@@ -143,7 +161,12 @@ public final class AntiCheatPlugin extends JavaPlugin {
             violationHandler.shutdown();
         }
         if (dataManager != null) {
+            // Ends every recording, each with the keep rule.
             dataManager.clear();
+        }
+        if (capture != null) {
+            capture.close();
+            capture = null;
         }
         // Our own instance: removes its injection from every player's channel.
         PacketEvents.getAPI().terminate();

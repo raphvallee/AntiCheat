@@ -46,6 +46,48 @@ class PluginConfigTest {
     }
 
     @Test
+    void readsTheCaptureSection() throws InvalidConfigurationException {
+        PluginConfig config = load("""
+                capture:
+                  sessions: true
+                  keep-on: flags
+                  require-consent: true
+                  allow-non-vanilla-brand: false
+                  bots: [Line_01, " "]
+                  trim-after-seconds: 10
+                  storage:
+                    max-total-mb: 50
+                    max-age-days: 7
+                  consent-text: "Agree?"
+                """);
+        CaptureConfig capture = config.capture();
+        assertTrue(capture.sessions());
+        assertEquals(CaptureConfig.KeepOn.FLAGS, capture.keepOn());
+        assertTrue(capture.requireConsent());
+        assertFalse(capture.allowNonVanillaBrand());
+        assertTrue(capture.isBot("line_01"));
+        assertFalse(capture.isBot("Steve"));
+        assertEquals(10, capture.trimAfterSeconds());
+        assertEquals(50, capture.maxTotalMegabytes());
+        assertEquals(7, capture.maxAgeDays());
+        assertEquals("Agree?", capture.consentText());
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
+    void captureIsOffByDefaultAndWarnsOnBadValues() throws InvalidConfigurationException {
+        assertEquals(CaptureConfig.DEFAULT, load("").capture());
+        PluginConfig config = load("""
+                capture:
+                  keep-on: sometimes
+                  bots: Line_01
+                """);
+        assertEquals(CaptureConfig.KeepOn.FLAGS_AND_NEAR_MISSES, config.capture().keepOn());
+        assertTrue(config.capture().bots().isEmpty());
+        assertEquals(2, warnings.size());
+    }
+
+    @Test
     void checkIdsAreCaseInsensitive() throws InvalidConfigurationException {
         PluginConfig config = load("""
                 checks:

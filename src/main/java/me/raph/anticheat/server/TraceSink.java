@@ -40,4 +40,10 @@ public interface TraceSink {
     default boolean wantsNearMisses() {
         return true;
     }
+
+    /**
+     * The player's data is going away (quit, rejoin, shutdown): nothing follows.
+     */
+    default void end(String reason) {
+    }
 }
