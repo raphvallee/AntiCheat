@@ -83,6 +83,9 @@ public final class SegmentRun {
     private double startY = Double.NaN;
     private double minY = Double.POSITIVE_INFINITY;
     private double maxY = Double.NEGATIVE_INFINITY;
+    private double lateral;
+    private int stalls;
+    private long stalledMillis;
     private boolean velocity;
     private boolean teleported;
     private boolean glided;
@@ -147,6 +150,21 @@ public final class SegmentRun {
      */
     public void corrected() {
         corrections++;
+    }
+
+    /**
+     * How far the player is off the lane's center line, sideways, this tick.
+     */
+    public void lateral(double distance) {
+        lateral = Math.max(lateral, distance);
+    }
+
+    /**
+     * The stage stalled the server this long (injected lag) during the segment.
+     */
+    public void stalled(long millis) {
+        stalls++;
+        stalledMillis += millis;
     }
 
     public void velocity() {
@@ -240,6 +258,8 @@ public final class SegmentRun {
                     : String.format(Locale.ROOT, "no fall: fell %.2f of %.2f", drop(), amount);
             case NO_FALL -> startY - minY <= amount ? null
                     : String.format(Locale.ROOT, "fell %.2f, the jump was missed", drop());
+            case SHOVE -> lateral >= amount ? null
+                    : String.format(Locale.ROOT, "not shoved: %.2f of %.2f sideways", lateral, amount);
             case VELOCITY -> velocity ? null : "no velocity received";
             case TELEPORT -> teleported ? null : "not teleported";
             case GLIDE -> glided ? null : "never glided";
@@ -293,6 +313,24 @@ public final class SegmentRun {
 
     public double minY() {
         return minY;
+    }
+
+    /**
+     * The farthest the player got off the lane's center line, sideways.
+     */
+    public double lateral() {
+        return lateral;
+    }
+
+    /**
+     * Server stalls (injected lag) during the segment.
+     */
+    public int stalls() {
+        return stalls;
+    }
+
+    public long stalledMillis() {
+        return stalledMillis;
     }
 
     public double maxY() {

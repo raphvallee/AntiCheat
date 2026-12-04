@@ -48,6 +48,42 @@ public final class Segments {
      * Where the player gets off the boat.
      */
     public static final int BOAT_EXIT = 19;
+    /**
+     * Rows of the slime launcher (a row of slime blocks on a sticky piston, fired by the stage).
+     */
+    public static final int LAUNCHER_FROM = 4;
+    public static final int LAUNCHER_TO = 8;
+    /**
+     * Rows of the piston shove (pistons in the north wall pushing two blocks into the lane).
+     */
+    public static final int SHOVE_FROM = 4;
+    public static final int SHOVE_TO = 6;
+    /**
+     * Rows of the dispensers in the north wall (arrows, wind charges). The stage fires each one as the player comes
+     * level with it, until one hits.
+     */
+    public static final int DISPENSERS_FROM = 3;
+    public static final int DISPENSERS_TO = 9;
+    /**
+     * Where the stage sets off the TNT, on the north side of the player.
+     */
+    public static final int TNT_AT = 5;
+    /**
+     * Where the zombies of the gauntlet stand: the north row at these dx, the south row at those.
+     */
+    public static final double[] ZOMBIES_NORTH = {4.5, 8.5};
+    public static final double[] ZOMBIES_SOUTH = {6.5, 10.5};
+    /**
+     * Minecart rails: powered from the segment start up to here, then one plain rail, then brakes (unpowered powered
+     * rails) up to {@link #RAILS_TO}.
+     */
+    public static final int POWERED_TO = 13;
+    public static final int RAILS_TO = 18;
+    /**
+     * Where the player gets out of the minecart: still on the powered rails, at full speed, so it never depends on
+     * where the brakes stop the cart.
+     */
+    public static final int MINECART_EXIT = 12;
 
     private Segments() {
     }
@@ -109,6 +145,9 @@ public final class Segments {
             Segment.of("honey", "slow", 10),
             Segment.of("cobweb", "slow", 10).timeout(40),
             Segment.of("powder-snow", "slow", 10),
+            // Two rows of grown bushes: slow, and they hurt while the player moves (a sneaking player takes about 5
+            // seconds through, 10 half hearts).
+            Segment.of("berry-bush", "slow", 10).timeout(40),
             Segment.of("slime", "slow", 12),
             Segment.of("beds", "slow", 12),
             Segment.of("magma", "slow", 10),
@@ -121,11 +160,23 @@ public final class Segments {
             Segment.of("head-hitter", "jumps", 12),
 
             Segment.of("ladder", "climbing", 14).proof(Evidence.CLIMB, 3.5),
+            Segment.of("vines", "climbing", 14).proof(Evidence.CLIMB, 3.5),
             Segment.of("scaffolding", "climbing", 10),
 
             Segment.of("wading", "fluids", 12),
             Segment.of("deep-water", "fluids", 14)
                    .program(holdAfter(0, Key.FORWARD), holdAfter(0, Key.JUMP)),
+            // A pool that is all bubble column, under a low ceiling: the column pops the player out of the water
+            // into the air pocket again and again. Walked in with forward only: sneaking does not walk off into water.
+            Segment.of("bubble-column", "fluids", 13)
+                   .program(holdAfter(0, Key.FORWARD))
+                   .proof(Evidence.CLIMB, 0.6),
+            // Shallow flowing water, from a source down to level 7: the current pushes along, then against. Upstream
+            // is walked with forward and sprint: a sneaking player cannot wade against a current.
+            Segment.of("current-with", "fluids", 12),
+            Segment.of("current-against", "fluids", 12)
+                   .program(holdAfter(0, Key.FORWARD), holdAfter(0, Key.SPRINT))
+                   .timeout(30),
             Segment.of("lava", "fluids", 10)
                    .program(holdAfter(0, Key.FORWARD), holdAfter(0, Key.JUMP)),
 
@@ -136,6 +187,19 @@ public final class Segments {
 
             Segment.of("jump-pad", "pushes", 16).proof(Evidence.VELOCITY, 0.0),
             Segment.of("mid-teleport", "pushes", 12).proof(Evidence.TELEPORT, 0.0),
+            // The client moves itself with a piston, so the server sends no velocity: proven by the height. Walked
+            // with forward only, so a jump is never taken for the lift. The slime then bounces the player from 0 to
+            // about 6 blocks, depending on where the client's piston tick meets it.
+            Segment.of("slime-launcher", "pushes", 20)
+                   .program(holdAfter(0, Key.FORWARD))
+                   .proof(Evidence.CLIMB, 0.9),
+            Segment.of("piston-shove", "pushes", 12).proof(Evidence.SHOVE, 0.5),
+            Segment.of("arrows", "pushes", 12).proof(Evidence.VELOCITY, 0.0),
+            Segment.of("wind-charges", "pushes", 12).proof(Evidence.SHOVE, 0.3),
+            // Zombies that cannot walk, close enough to hit the player as it passes.
+            Segment.of("zombies", "pushes", 14).proof(Evidence.VELOCITY, 0.0).timeout(30),
+            // TNT in a chamber, with Resistance V: the blast pushes, nothing hurts.
+            Segment.of("tnt", "pushes", 14).proof(Evidence.SHOVE, 0.8),
 
             Segment.of("speed-2", "conditions", 20),
             Segment.of("jump-boost-2", "conditions", 14),
@@ -149,6 +213,15 @@ public final class Segments {
                    .pitch(55f)
                    .program(tapAfter(2, Key.HOTBAR_1), tapAfter(6, Key.USE), tapAfter(16, Key.USE),
                            holdAfter(22, Key.FORWARD), tap(BOAT_EXIT, Key.SNEAK))
+                   .proof(Evidence.VEHICLE, 0.0)
+                   .timeout(30),
+
+            // Place a minecart on the rails, board it, ride the powered rails (forward starts it), get out on the
+            // brakes, walk on.
+            Segment.of("minecart", "vehicles", 24)
+                   .pitch(31f)
+                   .program(tapAfter(2, Key.HOTBAR_1), tapAfter(6, Key.USE), tapAfter(16, Key.USE),
+                           holdAfter(22, Key.FORWARD), tap(MINECART_EXIT, Key.SNEAK))
                    .proof(Evidence.VEHICLE, 0.0)
                    .timeout(30),
 

@@ -45,7 +45,8 @@ class LineTest {
     @Test
     void diagonalPassesFaceSoTheyMoveEast() {
         assertEquals(-45f, Style.DIAGONAL.yaw());
-        assertEquals(Line.EAST, line.segment(17).yaw(Style.DIAGONAL), "a gap has its own program and faces east");
+        Segment gap = line.segments().stream().filter(segment -> segment.id().equals("gap-1")).findFirst().orElseThrow();
+        assertEquals(Line.EAST, gap.yaw(Style.DIAGONAL), "a gap has its own program and faces east");
         assertEquals(Style.SPRINT_JUMP, Style.of("sprint-jump"));
         assertEquals("toggle-sprint", Style.TOGGLE_SPRINT.id());
     }
