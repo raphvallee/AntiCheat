@@ -1,5 +1,6 @@
 package me.raph.anticheat.replay;
 
+import me.raph.anticheat.api.AntiCheatApi;
 import me.raph.anticheat.capture.TraceEntry;
 import me.raph.anticheat.capture.TraceHeader;
 import me.raph.anticheat.capture.TraceReader;
@@ -63,7 +64,10 @@ public final class TraceReport {
     private record Point(long millis, double speed) {
     }
 
-    private record Trigger(Outcome outcome, List<Row> before) {
+    /**
+     * @param where the zone and station the stage last noted before it, empty when none
+     */
+    private record Trigger(Outcome outcome, List<Row> before, String where) {
     }
 
     /**
@@ -81,6 +85,9 @@ public final class TraceReport {
         Deque<Row> window = new ArrayDeque<>();
         List<Trigger> triggers = new ArrayList<>();
         List<Outcome> others = new ArrayList<>();
+        List<TraceEntry.Note> notes = new ArrayList<>();
+        String zone = "";
+        String station = "";
         List<Point> speeds = new ArrayList<>();
         long millis = 0L;
         long stepNanos = 0L;
@@ -130,12 +137,27 @@ public final class TraceReport {
                         boolean trigger = value.kind().isTrigger() && (header == null || header.nearMisses()
                                 || value.kind() != Outcome.Kind.NEAR_MISS);
                         if (trigger && triggers.size() < TraceHeader.MAX_TRIGGERS) {
-                            triggers.add(new Trigger(value, List.copyOf(window)));
+                            triggers.add(new Trigger(value, List.copyOf(window),
+                                    station.isEmpty() ? zone : zone + " > " + station));
                         } else if (!trigger) {
                             others.add(value);
                         }
                     }
-                    case TraceEntry.Note note -> add(window, new Row(millis, "note", note.kind() + ": " + note.text()));
+                    case TraceEntry.Note note -> {
+                        add(window, new Row(millis, "note", note.kind() + ": " + note.text()));
+                        switch (note.kind()) {
+                            case AntiCheatApi.NOTE_ZONE -> {
+                                zone = note.text();
+                                station = "";
+                            }
+                            case AntiCheatApi.NOTE_STATION -> station = note.text();
+                            default -> {
+                                if (notes.size() < 2000) {
+                                    notes.add(note);
+                                }
+                            }
+                        }
+                    }
                     case TraceEntry.End end -> ended = true;
                 }
             }
@@ -144,7 +166,7 @@ public final class TraceReport {
         if (header == null) {
             throw new IOException("Trace without a header");
         }
-        return html(file, header, triggers, others, downsample(speeds), lastMillis, truncated, ended, replay);
+        return html(file, header, triggers, others, notes, downsample(speeds), lastMillis, truncated, ended, replay);
     }
 
     private static void add(Deque<Row> window, Row row) {
@@ -181,7 +203,7 @@ public final class TraceReport {
     // ---------------------------------------------------------------- HTML
 
     private static String html(Path file, TraceHeader header, List<Trigger> triggers, List<Outcome> others,
-                               List<Point> speeds, long lastMillis, boolean truncated, boolean ended,
+                               List<TraceEntry.Note> notes, List<Point> speeds, long lastMillis, boolean truncated, boolean ended,
                                @Nullable ReplayResult replay) {
         long start = header.startMillis();
         long end = Math.max(lastMillis, start + 1000L);
@@ -265,7 +287,11 @@ public final class TraceReport {
             page.append("<details><summary><span class=\"").append(outcome.kind().name()).append("\">")
                 .append(escape(String.format(Locale.ROOT, "+%s  %s %s  %.2f", seconds(outcome.millis() - start),
                         outcome.kind(), outcome.checkId(), outcome.value())))
-                .append("</span></summary>");
+                .append("</span>");
+            if (!trigger.where().isEmpty()) {
+                page.append(" <span class=\"muted\">at ").append(escape(trigger.where())).append("</span>");
+            }
+            page.append("</summary>");
             if (!outcome.detail().isEmpty()) {
                 page.append("<pre>").append(escape(outcome.detail())).append("</pre>");
             }
@@ -276,6 +302,15 @@ public final class TraceReport {
                     .append("</td><td>").append(escape(row.text())).append("</td></tr>");
             }
             page.append("</table></div></details>");
+        }
+
+        if (!notes.isEmpty()) {
+            page.append("<h2>Session notes (").append(notes.size()).append(")</h2><div class=\"panel\"><table>");
+            for (TraceEntry.Note note : notes) {
+                page.append("<tr><td class=\"t\">+").append(seconds(note.millis() - start)).append("</td><td class=\"k\">")
+                    .append(escape(note.kind())).append("</td><td>").append(escape(note.text())).append("</td></tr>");
+            }
+            page.append("</table></div>");
         }
 
         if (!others.isEmpty()) {

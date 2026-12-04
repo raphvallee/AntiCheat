@@ -1,5 +1,6 @@
 package me.raph.anticheat.capture;
 
+import me.raph.anticheat.api.AntiCheatApi;
 import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.replay.OfflinePacketEvents;
 import me.raph.anticheat.replay.TraceJson;
@@ -174,6 +175,54 @@ class RecordingTest {
         assertTrue(page.contains("FLAG SpeedA"));
         assertTrue(page.contains("Flying"), "the packets before the flag are listed");
         assertTrue(page.contains("<polyline"));
+    }
+
+    @Test
+    void notesAndLabelsReachTheKeptTraceAndItsPage() throws Exception {
+        TraceStore store = new TraceStore(root, NOPLogger.NOP_LOGGER);
+        AtomicReference<TraceStore.FinishResult> result = new AtomicReference<>();
+        Recording recording = new Recording(store, NOPLogger.NOP_LOGGER, "notes", header(true), true, TRIM_MS,
+                ended -> result.set(store.finish(ended.finish()).join()));
+        recording.note(AntiCheatApi.NOTE_ZONE, "Parkour", START);
+        recording.note(AntiCheatApi.NOTE_STATION, "4-block gap", START);
+        recording.note(AntiCheatApi.NOTE_BOOKMARK, "felt legit", START + 500L);
+        assertTrue(recording.noteThrottled("Grim/Simulation", 1000L, AntiCheatApi.NOTE_WITNESS, "Grim first",
+                START + 600L));
+        assertFalse(recording.noteThrottled("Grim/Simulation", 1000L, AntiCheatApi.NOTE_WITNESS, "Grim again",
+                START + 900L), "a second note within the interval is dropped");
+        assertTrue(recording.label(AntiCheatApi.LABEL_GRIM_FLAGGED));
+        play(recording, 5, Map.of(2, Outcome.Kind.FLAG));
+        recording.end("quit", START + 5000L);
+        assertFalse(recording.note(AntiCheatApi.NOTE_TEXT, "after the end", START + 6000L));
+        store.close(5000L);
+
+        Path kept = result.get().kept();
+        assertNotNull(kept);
+        List<TraceEntry.Note> notes = read(kept).stream().filter(e -> e instanceof TraceEntry.Note)
+                                                .map(e -> (TraceEntry.Note) e).toList();
+        assertEquals(List.of("Parkour", "4-block gap", "felt legit", "Grim first"),
+                notes.stream().map(TraceEntry.Note::text).toList());
+        assertTrue(TraceReader.readHeader(kept).labels().contains(AntiCheatApi.LABEL_GRIM_FLAGGED));
+
+        String page = TraceReport.render(kept);
+        assertTrue(page.contains("at Parkour &gt; 4-block gap"), "each trigger says where it happened");
+        assertTrue(page.contains("Session notes (2)"));
+        assertTrue(page.contains("felt legit"));
+    }
+
+    @Test
+    void notesAloneDoNotKeepARecording() throws Exception {
+        TraceStore store = new TraceStore(root, NOPLogger.NOP_LOGGER);
+        AtomicReference<TraceStore.FinishResult> result = new AtomicReference<>();
+        Recording recording = new Recording(store, NOPLogger.NOP_LOGGER, "clean-notes", header(true), true,
+                TRIM_MS, ended -> result.set(store.finish(ended.finish()).join()));
+        recording.note(AntiCheatApi.NOTE_BOOKMARK, "something felt off", START);
+        recording.label(AntiCheatApi.LABEL_GRIM_FLAGGED);
+        play(recording, 5, Map.of());
+        recording.end("quit", START + 5000L);
+        store.close(5000L);
+
+        assertNull(result.get().kept());
     }
 
     @Test

@@ -6,6 +6,9 @@ import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.settings.PacketEventsSettings;
 import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import me.raph.anticheat.api.AntiCheatApi;
+import me.raph.anticheat.api.OutcomeEvent;
+import me.raph.anticheat.capture.CaptureApi;
 import me.raph.anticheat.capture.CaptureManager;
 import me.raph.anticheat.capture.ConsentListener;
 import me.raph.anticheat.check.CheckRegistry;
@@ -19,11 +22,13 @@ import me.raph.anticheat.integration.grim.GrimStatus;
 import me.raph.anticheat.listener.*;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.server.Outcome;
+import me.raph.anticheat.util.MainThread;
 import me.raph.anticheat.violation.AlertManager;
 import me.raph.anticheat.violation.PunishmentManager;
 import me.raph.anticheat.violation.ViolationHandler;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.PluginManager;
+import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 
@@ -69,6 +74,10 @@ public final class AntiCheatPlugin extends JavaPlugin {
         this.capture = capture;
         capture.start();
         dataManager.setJoinHook(capture);
+        dataManager.setOutcomeListener((data, outcome) -> getServer().getPluginManager().callEvent(
+                new OutcomeEvent(data.player(), outcome, data.server().sink() != null)));
+        getServer().getServicesManager().register(AntiCheatApi.class, new CaptureApi(capture), this,
+                ServicePriority.Normal);
 
         MovementListener movement = new MovementListener(dataManager);
         PacketInputDispatcher packetInputs = new PacketInputDispatcher(dataManager, movement,
@@ -93,7 +102,9 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
         // Optional: GrimAC is a soft dependency, so it is enabled by now when installed. Without the supported
         // release, no Grim class is ever loaded.
-        GrimIntegration grim = GrimIntegration.start(this, connections, config::get, reloaded);
+        GrimIntegration grim = GrimIntegration.start(this, connections, config::get, reloaded,
+                (player, check, vl, verbose) -> MainThread.run(this,
+                        () -> capture.witness(player, "Grim", check, vl, verbose)));
         this.grim = grim;
         dataManager.setPredictionAvailable(grim.isRunning());
 
@@ -145,6 +156,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        getServer().getServicesManager().unregisterAll(this);
         // Stop capturing before the data goes away.
         for (PacketListenerCommon listener : packetListeners) {
             PacketEvents.getAPI().getEventManager().unregisterListener(listener);

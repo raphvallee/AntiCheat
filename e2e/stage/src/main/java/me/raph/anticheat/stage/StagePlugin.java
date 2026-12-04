@@ -1,0 +1,69 @@
+package me.raph.anticheat.stage;
+
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import me.raph.anticheat.api.AntiCheatApi;
+import org.bukkit.generator.ChunkGenerator;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginManager;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * The Proving Ground stage (docs/false-positive-testing.md, module 3): a test-only plugin that applies the test
+ * server profile to AntiCheat, builds the test map, runs the zone checklists and shows every flag to the tester who
+ * caused it. Never install it on a real server: it rewrites AntiCheat's config and replaces inventories.
+ */
+public final class StagePlugin extends JavaPlugin {
+
+    private @Nullable Stage stage;
+
+    @Override
+    public void onLoad() {
+        saveDefaultConfig();
+        Plugin antiCheat = getServer().getPluginManager().getPlugin("AntiCheat");
+        if (antiCheat == null) {
+            getSLF4JLogger().error("AntiCheat is not loaded: the profile is not applied");
+            return;
+        }
+        Profile.apply(getConfig().getString("profile", Profile.PROVING_GROUND), getDataFolder().getParentFile(),
+                antiCheat, getSLF4JLogger());
+    }
+
+    @Override
+    public void onEnable() {
+        AntiCheatApi api = AntiCheatApi.get();
+        if (api == null) {
+            getSLF4JLogger().error("The AntiCheat API is not available: the stage stays off");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+        Stage stage = new Stage(this, api, getConfig().getString("world", "proving_ground"));
+        this.stage = stage;
+        Checklist checklist = new Checklist(stage);
+        stage.setChecklist(checklist);
+        stage.buildIfNeeded();
+
+        FlagFeed feed = new FlagFeed(stage);
+        Sessions sessions = new Sessions(stage, checklist, feed,
+                new SessionReport(stage, getDataFolder().toPath().resolve("sessions"), getSLF4JLogger()));
+        PluginManager plugins = getServer().getPluginManager();
+        plugins.registerEvents(sessions, this);
+        plugins.registerEvents(feed, this);
+        plugins.registerEvents(new Protection(stage), this);
+        getServer().getScheduler().runTaskTimer(this, sessions::tick, 1L, 1L);
+
+        PgCommand command = new PgCommand(stage);
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
+                event -> event.registrar().register(command.build(), "Proving Ground: summary, notes, resets"));
+        getSLF4JLogger().info("Proving Ground ready in world {}", stage.world().getName());
+    }
+
+    @Override
+    public @Nullable ChunkGenerator getDefaultWorldGenerator(String worldName, @Nullable String id) {
+        return new VoidGenerator();
+    }
+
+    @Nullable Stage stage() {
+        return stage;
+    }
+}

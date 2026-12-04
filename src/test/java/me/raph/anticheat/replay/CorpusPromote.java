@@ -1,6 +1,8 @@
 package me.raph.anticheat.replay;
 
+import me.raph.anticheat.api.AntiCheatApi;
 import me.raph.anticheat.capture.TraceFormat;
+import me.raph.anticheat.capture.TraceHeader;
 import me.raph.anticheat.capture.TraceReader;
 import me.raph.anticheat.server.Outcome;
 
@@ -9,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -16,10 +19,12 @@ import java.util.stream.Collectors;
  * Copies a kept trace into the regression corpus, pseudonymised:
  * <pre>
  *   ./gradlew corpusPromote --args="&lt;trace&gt; &lt;label&gt; [--quarantine &lt;issue&gt; --until &lt;yyyy-mm-dd&gt; [--reason &lt;text&gt;]]
- *                                   [--keep-identity]"
+ *                                   [--keep-identity] [--grim-reviewed]"
  * </pre>
  * A legit trace that still triggers with the current build is a false positive not fixed yet: it needs a
- * quarantine (an issue and a date), or the corpus test would fail. A canary must flag.
+ * quarantine (an issue and a date), or the corpus test would fail. A canary must flag. A trace where Grim flagged
+ * the player is {@code verified-vanilla} only once someone looked at Grim's flags and calls them Grim's own false
+ * positives ({@code --grim-reviewed}).
  */
 public final class CorpusPromote {
 
@@ -36,12 +41,14 @@ public final class CorpusPromote {
         String until = null;
         String reason = null;
         boolean keepIdentity = false;
+        boolean grimReviewed = false;
         for (int i = 2; i < args.length; i++) {
             switch (args[i]) {
                 case "--quarantine" -> issue = value(args, ++i);
                 case "--until" -> until = value(args, ++i);
                 case "--reason" -> reason = value(args, ++i);
                 case "--keep-identity" -> keepIdentity = true;
+                case "--grim-reviewed" -> grimReviewed = true;
                 default -> usage("Unknown option " + args[i]);
             }
         }
@@ -62,7 +69,13 @@ public final class CorpusPromote {
             }
         }
 
-        TraceReader.readHeader(trace);
+        List<String> labels = TraceReader.readHeader(trace).labels();
+        if (label.equals(TraceHeader.LABEL_VANILLA) && labels.contains(AntiCheatApi.LABEL_GRIM_FLAGGED)
+                && !grimReviewed) {
+            fail("Grim flagged this player during the session, so the trace is not verified-vanilla as it is."
+                    + " Look at the witness notes in its report: if Grim's flags are Grim's own false positives,"
+                    + " promote it with --grim-reviewed; otherwise do not promote it.");
+        }
         ReplayResult result = ReplayHarness.replay(trace, ReplayHarness.Mode.LENIENT);
         if (result.failure() != null) {
             fail("The trace does not replay with this build: " + result.failure());
@@ -120,7 +133,7 @@ public final class CorpusPromote {
             System.err.println(problem);
         }
         System.err.println("Usage: corpusPromote <trace> <label> [--quarantine <issue> --until <yyyy-mm-dd>"
-                + " [--reason <text>]] [--keep-identity]");
+                + " [--reason <text>]] [--keep-identity] [--grim-reviewed]");
         System.err.println("Labels: " + Corpus.LABELS);
         System.exit(2);
     }

@@ -146,6 +146,12 @@ public final class PlayerData {
      * Checks whose buffer is at or above the near miss ratio, so a near miss is reported once per climb.
      */
     private final Set<String> nearMiss = new HashSet<>();
+    /**
+     * Told about every outcome, recorded or not. Set by {@link PlayerDataManager} (the public {@code OutcomeEvent});
+     * nothing in replays.
+     */
+    private volatile Consumer<Outcome> outcomeListener = outcome -> {
+    };
 
     /**
      * @param player        the player
@@ -258,7 +264,7 @@ public final class PlayerData {
                 fail(check, t);
             }
             if (nearMisses) {
-                checkNearMiss(sink, check);
+                checkNearMiss(check);
             }
         }
     }
@@ -266,14 +272,14 @@ public final class PlayerData {
     /**
      * Reports a near miss when {@code check}'s buffer climbs to {@link Outcome#NEAR_MISS_RATIO} of its max.
      */
-    private void checkNearMiss(TraceSink sink, Check check) {
+    private void checkNearMiss(Check check) {
         double max = check.info().maxBuffer();
         if (max <= 0.0) {
             return;
         }
         if (check.buffer() >= max * Outcome.NEAR_MISS_RATIO) {
             if (nearMiss.add(check.id())) {
-                sink.outcome(new Outcome(Outcome.Kind.NEAR_MISS, check.id(), check.buffer(),
+                outcome(new Outcome(Outcome.Kind.NEAR_MISS, check.id(), check.buffer(),
                         String.format(java.util.Locale.ROOT, "buffer %.2f of %.2f", check.buffer(), max),
                         server.millis()));
             }
@@ -380,13 +386,26 @@ public final class PlayerData {
     }
 
     /**
-     * Passes something held against the player to the recording, if any.
+     * Passes something held against the player to the recording, if any, then to the outcome listener.
      */
     public void outcome(Outcome outcome) {
         TraceSink sink = server.sink();
         if (sink != null) {
             sink.outcome(outcome);
         }
+        try {
+            outcomeListener.accept(outcome);
+        } catch (RuntimeException e) {
+            // Another plugin's handler: it must never break the pipeline.
+            plugin.getSLF4JLogger().warn("An outcome listener failed for {}", name, e);
+        }
+    }
+
+    /**
+     * Sets what is told about every outcome of this player, recorded or not. Main thread.
+     */
+    public void onOutcome(Consumer<Outcome> listener) {
+        this.outcomeListener = listener;
     }
 
     /**

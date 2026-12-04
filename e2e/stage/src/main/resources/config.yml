@@ -1,0 +1,9 @@
+# AntiCheat Proving Ground stage (test servers only, see docs/false-positive-testing.md, section 4).
+
+# Server profile applied to AntiCheat's config.yml at startup:
+#   proving-ground: session recording on (consent dialog), setbacks off, every punishment removed.
+#   none: leave AntiCheat's config alone.
+profile: proving-ground
+
+# The world the map is built in (created empty if missing).
+world: proving_ground
