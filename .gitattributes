@@ -9,3 +9,5 @@
 
 # Binary files should be left untouched
 *.jar           binary
+# Recorded traces (gzip)
+*.actrace       binary

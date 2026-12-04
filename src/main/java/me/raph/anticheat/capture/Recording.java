@@ -60,8 +60,8 @@ public final class Recording implements TraceSink {
      * @param trimAfterMillis a kept recording is cut this long after its last trigger
      * @param onEnd           called once, on the main thread, when the recording ended
      */
-    Recording(TraceStore store, Logger logger, String baseName, TraceHeader header, boolean nearMisses,
-              long trimAfterMillis, Consumer<Recording> onEnd) {
+    public Recording(TraceStore store, Logger logger, String baseName, TraceHeader header, boolean nearMisses,
+                     long trimAfterMillis, Consumer<Recording> onEnd) {
         this.store = store;
         this.logger = logger;
         this.baseName = baseName;
@@ -141,7 +141,7 @@ public final class Recording implements TraceSink {
     /**
      * What the store must do with the file now that the recording ended.
      */
-    TraceStore.Finish finish() {
+    public TraceStore.Finish finish() {
         boolean keep = stats.triggerCount() > 0;
         long cutoff = stats.cutoff(trimAfterMillis);
         List<String> labels = new ArrayList<>();

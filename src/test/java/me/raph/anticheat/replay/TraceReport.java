@@ -7,6 +7,8 @@ import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.server.Outcome;
 import me.raph.anticheat.server.Step;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -68,6 +70,13 @@ public final class TraceReport {
      * The page for one trace.
      */
     public static String render(Path file) throws IOException {
+        return render(file, null);
+    }
+
+    /**
+     * The page for one trace, with what a replay of it gave when {@code replay} is not {@code null}.
+     */
+    public static String render(Path file, @Nullable ReplayResult replay) throws IOException {
         TraceHeader header = null;
         Deque<Row> window = new ArrayDeque<>();
         List<Trigger> triggers = new ArrayList<>();
@@ -135,7 +144,7 @@ public final class TraceReport {
         if (header == null) {
             throw new IOException("Trace without a header");
         }
-        return html(file, header, triggers, others, downsample(speeds), lastMillis, truncated, ended);
+        return html(file, header, triggers, others, downsample(speeds), lastMillis, truncated, ended, replay);
     }
 
     private static void add(Deque<Row> window, Row row) {
@@ -172,7 +181,8 @@ public final class TraceReport {
     // ---------------------------------------------------------------- HTML
 
     private static String html(Path file, TraceHeader header, List<Trigger> triggers, List<Outcome> others,
-                               List<Point> speeds, long lastMillis, boolean truncated, boolean ended) {
+                               List<Point> speeds, long lastMillis, boolean truncated, boolean ended,
+                               @Nullable ReplayResult replay) {
         long start = header.startMillis();
         long end = Math.max(lastMillis, start + 1000L);
         StringBuilder page = new StringBuilder(64 * 1024);
@@ -237,6 +247,10 @@ public final class TraceReport {
         definition(page, "Outcomes", outcomes.isEmpty() ? "none" : outcomes.toString().trim());
         page.append("</dl></div>");
 
+        if (replay != null) {
+            replaySection(page, replay);
+        }
+
         page.append("<h2>Horizontal speed per move</h2>");
         page.append("<div class=\"panel scroll\">").append(chart(speeds, triggers, start, end)).append("</div>");
         page.append("<p class=\"muted\">Blocks moved horizontally between two positions the client sent. Vertical"
@@ -274,6 +288,27 @@ public final class TraceReport {
         }
         page.append("</main></body></html>\n");
         return page.toString();
+    }
+
+    private static void replaySection(StringBuilder page, ReplayResult replay) {
+        page.append("<h2>Replay with this build</h2><div class=\"panel\"><dl>");
+        String verdict;
+        if (replay.failure() != null) {
+            verdict = "stopped: " + replay.failure();
+        } else if (replay.faithful()) {
+            verdict = "same outcome as live";
+        } else {
+            verdict = "different from live: " + replay.difference();
+        }
+        definition(page, "Result", verdict);
+        definition(page, "Replayed", replay.inputs() + " inputs, " + replay.ticks() + " ticks, answers "
+                + replay.approximations());
+        page.append("</dl><table><tr><td class=\"k\"><strong>Trigger</strong></td><td class=\"t\"><strong>Live"
+                + "</strong></td><td><strong>Replay</strong></td></tr>");
+        replay.triggersPerCheck().forEach((key, counts) -> page.append("<tr><td class=\"k\">").append(escape(key))
+                .append("</td><td class=\"t\">").append(counts[0]).append("</td><td>").append(counts[1])
+                .append("</td></tr>"));
+        page.append("</table></div>");
     }
 
     private static String chart(List<Point> speeds, List<Trigger> triggers, long start, long end) {

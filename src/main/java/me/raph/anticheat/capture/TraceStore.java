@@ -134,7 +134,8 @@ public final class TraceStore {
      * @param cutoffMillis steps after this are cut off
      * @param summary      the sessions.log line, without its result
      */
-    record Finish(Path part, String baseName, TraceHeader header, boolean keep, long cutoffMillis, String summary) {
+    public record Finish(Path part, String baseName, TraceHeader header, boolean keep, long cutoffMillis,
+                         String summary) {
     }
 
     /**
@@ -148,7 +149,7 @@ public final class TraceStore {
      * Closes a recording's file, then keeps (trimmed, with its final header) or deletes it. Runs after every queued
      * append of that recording.
      */
-    CompletableFuture<FinishResult> finish(Finish finish) {
+    public CompletableFuture<FinishResult> finish(Finish finish) {
         CompletableFuture<FinishResult> result = new CompletableFuture<>();
         boolean queued = submit(() -> {
             try {
