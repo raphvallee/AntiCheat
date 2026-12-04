@@ -605,6 +605,38 @@ public final class PlayerData {
     }
 
     /**
+     * Events that bring a fresh copy of this data to the state the pipeline keeps outside the client view: whether
+     * the Grim bridge runs, bypass, every VL above 0 and the running exemptions. With
+     * {@link me.raph.anticheat.client.ClientStateProcessor#snapshot()} it makes a keyframe, where a replay can start
+     * mid-session. Main thread only.
+     */
+    public List<ServerEvent> keyframeEvents() {
+        List<ServerEvent> events = new ArrayList<>();
+        events.add(new ServerEvent.Prediction(predictionAvailable));
+        if (bypassing) {
+            events.add(new ServerEvent.Bypass(true));
+        }
+        new TreeMap<>(vlSnapshot()).forEach((check, vl) -> events.add(new ServerEvent.RestoreVl(check, vl)));
+        events.addAll(exemptions.snapshot(server.millis()));
+        return events;
+    }
+
+    /**
+     * The VL of every check, 0 included, as events. A rolling buffer writes them where a keyframe's warm-up ends: a
+     * replay that started at the keyframe could not reproduce the flags inside the warm-up, and without them every
+     * VL after it would differ. Applying them live changes nothing. Main thread only.
+     */
+    public List<ServerEvent> vlResync() {
+        TreeMap<String, Double> vls = new TreeMap<>();
+        for (Check check : checks) {
+            vls.put(check.id(), check.vl());
+        }
+        List<ServerEvent> events = new ArrayList<>(vls.size());
+        vls.forEach((check, vl) -> events.add(new ServerEvent.RestoreVl(check, vl)));
+        return events;
+    }
+
+    /**
      * Whether {@code /ac bypass} is on: the player still flags, alerts and gets logged, but is never punished.
      */
     public boolean isBypassing() {

@@ -29,9 +29,11 @@ import java.util.UUID;
  * @param player              UUID of the recorded player
  * @param playerName          their name at the join
  * @param brand               client brand they reported, {@code null} when none
- * @param source              how the recording started: {@code session}, {@code bot}
+ * @param source              how the recording started: {@code session}, {@code bot}, or a rolling buffer:
+ *                            {@code watch}, {@code background}
  * @param labels              how to weigh it: {@code verified-vanilla}, {@code tester-modded}, {@code bot},
- *                            {@code trimmed}, {@code crashed}, {@code incomplete}
+ *                            {@code trimmed}, {@code crashed}, {@code incomplete}; saved windows:
+ *                            {@code staff-vouched}, {@code reported-fp}, {@code auto-punish}, {@code suspect}
  * @param attestation         what the player confirmed in the consent dialog, {@code null} for bots
  * @param keepOn              the {@code capture.keep-on} it was recorded with
  * @param nearMisses          whether near misses were looked for (a replay compares them only then)
@@ -43,6 +45,8 @@ import java.util.UUID;
  * @param endReason           why it ended: {@code quit}, {@code stopped}, {@code shutdown}, {@code crash}
  * @param outcomes            count per outcome signature ({@code FLAG SpeedA}, {@code SETBACK ...})
  * @param triggers            the first {@link #MAX_TRIGGERS} triggers, in order
+ * @param window              for a window saved from a rolling buffer: where its replay starts and why it was
+ *                            saved; {@code null} for a recording that starts at the join
  */
 public record TraceHeader(
         int format,
@@ -66,7 +70,8 @@ public record TraceHeader(
         long endMillis,
         @Nullable String endReason,
         Map<String, Integer> outcomes,
-        List<Trigger> triggers
+        List<Trigger> triggers,
+        @Nullable Window window
 ) {
 
     public static final int MAX_TRIGGERS = 200;
@@ -80,6 +85,12 @@ public record TraceHeader(
 
     public static final String SOURCE_SESSION = "session";
     public static final String SOURCE_BOT = "bot";
+    public static final String SOURCE_WATCH = "watch";
+    public static final String SOURCE_BACKGROUND = "background";
+    public static final String LABEL_VOUCHED = "staff-vouched";
+    public static final String LABEL_REPORTED_FP = "reported-fp";
+    public static final String LABEL_AUTO_PUNISH = "auto-punish";
+    public static final String LABEL_SUSPECT = "suspect";
 
     public static final List<String> DEFAULT_REDACTIONS = List.of("chat text", "command arguments",
             "tab complete text", "book title", "anvil rename text");
@@ -101,6 +112,39 @@ public record TraceHeader(
      * @param brand  the brand their client reported then
      */
     public record Attestation(long millis, String text, @Nullable String brand) {
+    }
+
+    /**
+     * A window saved from a rolling buffer. Its replay starts at a keyframe (a fresh join with the live view), so
+     * the checks need a moment to rebuild what they remember: outcomes before {@link #warmupEndMillis()} are not
+     * compared.
+     *
+     * @param keyframeMillis when the keyframe was taken, or the join when the window starts there
+     * @param warmupMillis   how long after it outcomes do not count (0 when the window starts at the join)
+     * @param reason         why it was saved: {@code vouch}, {@code fp}, {@code punish}
+     * @param by             who saved it, {@code null} for a save nobody asked for
+     * @param note           what they wrote, {@code null} when nothing
+     * @param flagMillis     for {@code fp}, the flag the button was on; 0 otherwise
+     * @param rejected       why a vouch was refused (the window is labelled {@code suspect}), {@code null} when not
+     */
+    public record Window(long keyframeMillis, long warmupMillis, String reason, @Nullable String by,
+                         @Nullable String note, long flagMillis, @Nullable String rejected) {
+
+        public static final String VOUCH = "vouch";
+        public static final String FALSE_POSITIVE = "fp";
+        public static final String PUNISH = "punish";
+
+        public long warmupEndMillis() {
+            return keyframeMillis + warmupMillis;
+        }
+    }
+
+    /**
+     * Outcomes before this are not compared by a replay: the warm-up of a saved window, nothing for a recording
+     * from the join.
+     */
+    public long warmupEndMillis() {
+        return window == null ? Long.MIN_VALUE : window.warmupEndMillis();
     }
 
     /**
@@ -127,7 +171,7 @@ public record TraceHeader(
         return new TraceHeader(format, pluginVersion, serverVersion, minecraftVersion, serverProtocol, clientProtocol,
                 player, playerName, brand, source, allLabels, attestation, keepOn, nearMisses, config,
                 predictionAvailable, redactions, startMillis, endMillis, endReason, new TreeMap<>(outcomes),
-                triggers);
+                triggers, window);
     }
 
     public String toJson() {

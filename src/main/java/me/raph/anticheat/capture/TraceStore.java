@@ -3,6 +3,7 @@ package me.raph.anticheat.capture;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -27,6 +28,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 
 /**
  * The trace folders and the one thread that touches them:
@@ -216,6 +219,62 @@ public final class TraceStore {
             throw e;
         }
         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    // ---------------------------------------------------------------- windows
+
+    /**
+     * Writes a window saved from a rolling buffer into the inbox: its header, the buffered entries (inflated where
+     * deflated), then an end. The blobs are never changed by the buffer, so this runs on the IO thread.
+     *
+     * @return the kept file
+     */
+    public CompletableFuture<Path> saveWindow(String baseName, TraceHeader header, List<RollingBuffer.Blob> blobs) {
+        CompletableFuture<Path> result = new CompletableFuture<>();
+        boolean queued = submit(() -> {
+            Path target = inboxFor(baseName);
+            Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+            try {
+                try (TraceWriter writer = TraceWriter.create(temp)) {
+                    writer.write(new TraceEntry.Header(header));
+                    for (RollingBuffer.Blob blob : blobs) {
+                        writer.writeFramed(blob.deflated() ? inflate(blob.bytes()) : blob.bytes());
+                    }
+                    writer.write(new TraceEntry.End(header.endMillis(),
+                            header.endReason() == null ? "" : header.endReason()));
+                }
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                result.complete(target);
+            } catch (IOException | RuntimeException e) {
+                deleteQuietly(temp);
+                result.completeExceptionally(e);
+            }
+        });
+        if (!queued) {
+            result.completeExceptionally(new IOException("the trace store is closed"));
+        }
+        return result;
+    }
+
+    static byte[] inflate(byte[] deflated) throws IOException {
+        Inflater inflater = new Inflater();
+        try {
+            inflater.setInput(deflated);
+            ByteArrayOutputStream out = new ByteArrayOutputStream(deflated.length * 4);
+            byte[] buffer = new byte[64 * 1024];
+            while (!inflater.finished()) {
+                int read = inflater.inflate(buffer);
+                if (read == 0 && (inflater.needsInput() || inflater.needsDictionary())) {
+                    throw new IOException("A buffered segment is cut short");
+                }
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        } catch (DataFormatException e) {
+            throw new IOException("A buffered segment is corrupt", e);
+        } finally {
+            inflater.end();
+        }
     }
 
     // ---------------------------------------------------------------- startup

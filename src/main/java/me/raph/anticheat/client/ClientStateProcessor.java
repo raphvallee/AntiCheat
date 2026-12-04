@@ -7,6 +7,7 @@ import me.raph.anticheat.network.ServerPacket;
 import me.raph.anticheat.server.Answers;
 import me.raph.anticheat.server.Probes;
 import me.raph.anticheat.server.ServerView;
+import me.raph.anticheat.update.Vec3;
 import me.raph.anticheat.update.VelocityUpdate;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
@@ -14,8 +15,11 @@ import org.bukkit.entity.Pose;
 import org.bukkit.inventory.EquipmentSlot;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -90,6 +94,66 @@ public final class ClientStateProcessor {
     public void initialize(Probes.JoinState join) {
         self.setBrand(join.brand());
         inventory.seed(join.inventory());
+    }
+
+    // ---------------------------------------------------------------- keyframes
+
+    /**
+     * Server packets that rebuild this client view on a fresh one, for a keyframe (a replay that starts
+     * mid-session, see {@code capture/Keyframes}): the tracked entities with their flags, pose and vehicles, the
+     * attributes read so far (so the fresh view never asks the server for them later), cooldowns, the world border,
+     * the camera, an open container and the velocities still on their way. What the join answer already holds (game
+     * mode, abilities, health, effects, inventory, pose) is not repeated, and neither are chunks: no check reads the
+     * client world yet.
+     */
+    public List<ServerPacket> snapshot() {
+        List<ServerPacket> packets = new ArrayList<>();
+        int selfId = self.entityId();
+        Map<Integer, List<Integer>> riders = new TreeMap<>();
+        for (TrackedEntity entity : entities.all()) {
+            if (entity.isRemoving() || entity.id() == selfId) {
+                continue;
+            }
+            packets.add(new ServerPacket.SpawnEntity(entity.id(), entity.uuid(), entity.packetType(),
+                    entity.serverPosition()));
+            if (entity.flags() != 0 || entity.pose() != Pose.STANDING) {
+                packets.add(new ServerPacket.Metadata(entity.id(), entity.flags(),
+                        ClientEntities.packetPose(entity.pose())));
+            }
+            if (entity.vehicleId() >= 0) {
+                riders.computeIfAbsent(entity.vehicleId(), id -> new ArrayList<>()).add(entity.id());
+            }
+        }
+        int vehicle = self.vehicleId().confirmed();
+        if (vehicle >= 0) {
+            riders.computeIfAbsent(vehicle, id -> new ArrayList<>()).add(selfId);
+        }
+        riders.forEach((id, list) -> packets.add(new ServerPacket.Passengers(id,
+                list.stream().mapToInt(Integer::intValue).toArray())));
+        Map<String, Double> attributes = self.attributeValues();
+        if (!attributes.isEmpty()) {
+            packets.add(new ServerPacket.Attributes(selfId, attributes));
+        }
+        self.cooldownsLeft().forEach((group, ticks) -> packets.add(new ServerPacket.SetCooldown(group, ticks)));
+        ClientPlayer.WorldBorder border = self.worldBorder().confirmed();
+        packets.add(new ServerPacket.WorldBorderCenter(border.centerX(), border.centerZ()));
+        packets.add(new ServerPacket.WorldBorderSize(border.diameter()));
+        int camera = self.cameraId().confirmed();
+        if (camera >= 0) {
+            packets.add(new ServerPacket.Camera(camera));
+        }
+        if (inventory.isContainerOpen()) {
+            packets.add(new ServerPacket.OpenWindow(inventory.openWindow().confirmed(), inventory.openMenuType()));
+        }
+        for (ClientPlayer.PendingVelocity velocity : self.pendingVelocities()) {
+            if (velocity.isExplosion()) {
+                Vec3 at = self.position();
+                packets.add(new ServerPacket.Explosion(at == null ? new Vec3(0.0, 0.0, 0.0) : at, velocity.velocity()));
+            } else {
+                packets.add(new ServerPacket.Velocity(selfId, velocity.velocity()));
+            }
+        }
+        return packets;
     }
 
     // ---------------------------------------------------------------- client packets

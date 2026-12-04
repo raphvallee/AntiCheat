@@ -127,7 +127,25 @@ public record PluginConfig(
                 Math.max(1, number(root, "capture.storage.max-total-mb", def.maxTotalMegabytes(), warnings)
                         .intValue()),
                 Math.max(1, number(root, "capture.storage.max-age-days", def.maxAgeDays(), warnings).intValue()),
-                string(root, "capture.consent-text", def.consentText(), warnings));
+                string(root, "capture.consent-text", def.consentText(), warnings),
+                loadBuffers(root, warnings));
+    }
+
+    private static CaptureConfig.Buffers loadBuffers(ConfigurationSection root, List<String> warnings) {
+        CaptureConfig.Buffers def = CaptureConfig.Buffers.DEFAULT;
+        return new CaptureConfig.Buffers(
+                Math.max(0, number(root, "capture.buffers.background-seconds", def.backgroundSeconds(), warnings)
+                        .intValue()),
+                Math.clamp(number(root, "capture.buffers.watch-minutes", def.watchMinutes(), warnings).intValue(),
+                        1, 30),
+                Math.clamp(number(root, "capture.buffers.keyframe-seconds", def.keyframeSeconds(), warnings)
+                        .intValue(), 5, 300),
+                Math.max(0, number(root, "capture.buffers.punish-seconds", def.punishSeconds(), warnings)
+                        .intValue()),
+                Math.max(1, number(root, "capture.buffers.max-player-mb", def.maxPlayerMegabytes(), warnings)
+                        .intValue()),
+                Math.max(1, number(root, "capture.buffers.max-total-mb", def.maxTotalMegabytes(), warnings)
+                        .intValue()));
     }
 
     private static FrameworkConfig loadFramework(ConfigurationSection root, List<String> warnings) {

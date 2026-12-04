@@ -30,12 +30,17 @@ import java.util.function.Supplier;
  * replay fails. {@linkplain ReplayHarness.Mode#LENIENT Lenient}, for traces recorded by another build: an answer is
  * looked for among the answers recorded for the same input, and a question with none gets the last answer to it,
  * or a neutral value; each such case is counted.
+ *
+ * <p>The warm-up of a window that starts at a keyframe is always lenient, and not counted: the data built by the
+ * keyframe is not the live one yet (a fresh movement tracker resyncs on the first move instead of checking it), so it
+ * does not ask exactly what the live data asked.
  */
 final class ReplayServerView implements ServerView {
 
     private final TraceCursor cursor;
     private final TraceSink sink;
     private final boolean lenient;
+    private boolean warmup;
     private final Map<String, Object> lastAnswers = new HashMap<>();
     private Consumer<ServerEvent> events = event -> {
         throw new ReplayFailure(ReplayFailure.Kind.DESYNC, "an event came before the player's data existed");
@@ -61,6 +66,13 @@ final class ReplayServerView implements ServerView {
     void route(Consumer<ServerEvent> events, Consumer<Outcome> recorded) {
         this.events = events;
         this.recorded = recorded;
+    }
+
+    /**
+     * Whether the replay is in the warm-up of a window: lenient, and not counted.
+     */
+    void warmup(boolean warmup) {
+        this.warmup = warmup;
     }
 
     void clock(TraceEntry.StepEntry step) {
@@ -113,7 +125,7 @@ final class ReplayServerView implements ServerView {
                     return served(question, argument, answer);
                 }
                 case null, default -> {
-                    if (!lenient) {
+                    if (!lenient && !warmup) {
                         throw fail(ReplayFailure.Kind.DESYNC, "the replay asked " + describe(question, argument)
                                 + ", the trace has " + describeEntry(entry) + " next (entry " + cursor.index() + ")");
                     }
@@ -149,12 +161,16 @@ final class ReplayServerView implements ServerView {
             }
             if (ahead instanceof TraceEntry.AnswerEntry answer && matches(answer, question, argument)) {
                 cursor.take(offset);
-                reordered++;
+                if (!warmup) {
+                    reordered++;
+                }
                 return served(question, argument, answer);
             }
         }
         String key = key(question, argument);
-        filled++;
+        if (!warmup) {
+            filled++;
+        }
         if (lastAnswers.containsKey(key)) {
             return question.type().cast(lastAnswers.get(key));
         }

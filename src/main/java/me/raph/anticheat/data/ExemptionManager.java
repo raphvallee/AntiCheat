@@ -2,8 +2,11 @@ package me.raph.anticheat.data;
 
 import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.server.Probes;
+import me.raph.anticheat.server.ServerEvent;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLongArray;
@@ -79,6 +82,25 @@ public final class ExemptionManager {
     public void exemptForMovesUntil(ExemptType type, int moves, long untilMillis) {
         exemptUntil(type, untilMillis);
         movesLeft.accumulateAndGet(type.ordinal(), moves, Math::max);
+    }
+
+    /**
+     * The exemptions running at {@code now}, as the events that start them again: what a keyframe needs so a replay
+     * that begins mid-session is exempt where the live run was. Live states are left out (the next refresh brings
+     * them back).
+     */
+    public List<ServerEvent> snapshot(long now) {
+        List<ServerEvent> events = new ArrayList<>();
+        for (int i = 0; i < ALL.length; i++) {
+            long until = expiry.get(i);
+            if (until <= now) {
+                continue;
+            }
+            int moves = movesLeft.get(i);
+            events.add(moves > 0 ? new ServerEvent.ExemptMoves(ALL[i], moves, until)
+                    : new ServerEvent.Exempt(ALL[i], until));
+        }
+        return events;
     }
 
     public void consumeMove() {

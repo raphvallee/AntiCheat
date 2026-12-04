@@ -1,5 +1,6 @@
 package me.raph.anticheat.gui;
 
+import me.raph.anticheat.capture.CaptureManager;
 import me.raph.anticheat.check.CheckRegistry;
 import me.raph.anticheat.config.ConfigManager;
 import me.raph.anticheat.config.PluginConfig;
@@ -35,14 +36,16 @@ public final class GuiManager {
     private final AlertManager alerts;
     private final ConfigManager config;
     private final CheckRegistry registry;
+    private final CaptureManager capture;
 
     public GuiManager(Plugin plugin, PlayerDataManager players, AlertManager alerts, ConfigManager config,
-                      CheckRegistry registry) {
+                      CheckRegistry registry, CaptureManager capture) {
         this.plugin = plugin;
         this.players = players;
         this.alerts = alerts;
         this.config = config;
         this.registry = registry;
+        this.capture = capture;
     }
 
     private static boolean isHandled(ClickType click) {
@@ -176,6 +179,10 @@ public final class GuiManager {
 
     PlayerDataManager players() {
         return players;
+    }
+
+    CaptureManager capture() {
+        return capture;
     }
 
     AlertManager alerts() {

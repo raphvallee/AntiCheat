@@ -188,6 +188,18 @@ public final class TransactionTracker {
     }
 
     /**
+     * Transactions sent and not answered yet, oldest first, with when they left. A keyframe sends them again to the
+     * data it builds, so the answers that arrive after it are known there too.
+     */
+    public List<InFlight> inFlight() {
+        List<InFlight> list = new ArrayList<>(inFlight.size());
+        for (Sent sent : inFlight) {
+            list.add(new InFlight(sent.id(), sent.nanoTime()));
+        }
+        return list;
+    }
+
+    /**
      * How long the oldest unanswered transaction has been waiting, 0 when none is.
      */
     public long oldestPendingNanos(long nanoTime) {
@@ -243,6 +255,15 @@ public final class TransactionTracker {
      * @param rttNanos  round trip time of this transaction, -1 when there is none
      */
     public record Ack(AckResult result, long seq, long rttNanos) {
+    }
+
+    /**
+     * A transaction in flight.
+     *
+     * @param id       transaction id
+     * @param nanoTime {@link System#nanoTime()} when it left the server
+     */
+    public record InFlight(int id, long nanoTime) {
     }
 
     private record Sent(int id, long seq, long nanoTime) {

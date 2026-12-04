@@ -75,6 +75,10 @@ bukkitPluginYaml {
             description = "Use /ac sessions, /ac record and /ac traces (the flight recorder)"
             default = Permission.Default.OP
         }
+        register("anticheat.vouch") {
+            description = "Use /ac watch, /ac vouch, /ac fp and the [FP] button on alerts (rolling buffers)"
+            default = Permission.Default.OP
+        }
     }
 }
 

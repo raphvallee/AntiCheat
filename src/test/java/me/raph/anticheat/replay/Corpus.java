@@ -35,7 +35,7 @@ public final class Corpus {
     public static final List<String> LEGIT = List.of(TraceHeader.LABEL_VANILLA, TraceHeader.LABEL_MODDED,
             "staff-vouched", "reported-fp");
     public static final Set<String> LABELS = Set.of(TraceHeader.LABEL_VANILLA, TraceHeader.LABEL_MODDED,
-            "staff-vouched", "reported-fp", CANARY);
+            TraceHeader.LABEL_VOUCHED, TraceHeader.LABEL_REPORTED_FP, CANARY);
     public static final String EXPECT_EXTENSION = ".expect.json";
 
     private static final Gson GSON = new Gson();

@@ -24,7 +24,8 @@ import java.util.stream.Collectors;
  * A legit trace that still triggers with the current build is a false positive not fixed yet: it needs a
  * quarantine (an issue and a date), or the corpus test would fail. A canary must flag. A trace where Grim flagged
  * the player is {@code verified-vanilla} only once someone looked at Grim's flags and calls them Grim's own false
- * positives ({@code --grim-reviewed}).
+ * positives ({@code --grim-reviewed}). A {@code suspect} trace (a vouch rejected because of Grim's or packet checks'
+ * flags) is never legit, only a canary.
  */
 public final class CorpusPromote {
 
@@ -69,7 +70,15 @@ public final class CorpusPromote {
             }
         }
 
-        List<String> labels = TraceReader.readHeader(trace).labels();
+        TraceHeader header = TraceReader.readHeader(trace);
+        List<String> labels = header.labels();
+        if (labels.contains(TraceHeader.LABEL_SUSPECT) && !isCanary(label)) {
+            String why = header.window() == null || header.window().rejected() == null ? "no reason recorded"
+                    : header.window().rejected();
+            fail("A vouch for this player was rejected (" + why + "), so the trace was saved as suspect and cannot"
+                    + " be legit. If the rejection is wrong, reproduce the behaviour on the Proving Ground or with a"
+                    + " bot and promote that trace instead.");
+        }
         if (label.equals(TraceHeader.LABEL_VANILLA) && labels.contains(AntiCheatApi.LABEL_GRIM_FLAGGED)
                 && !grimReviewed) {
             fail("Grim flagged this player during the session, so the trace is not verified-vanilla as it is."

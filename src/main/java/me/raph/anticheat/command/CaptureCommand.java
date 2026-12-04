@@ -1,6 +1,7 @@
 package me.raph.anticheat.command;
 
 import com.mojang.brigadier.Command;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -14,6 +15,7 @@ import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSele
 import me.raph.anticheat.Permissions;
 import me.raph.anticheat.capture.CaptureManager;
 import me.raph.anticheat.capture.Recording;
+import me.raph.anticheat.capture.RollingBuffer;
 import me.raph.anticheat.capture.TraceHeader;
 import me.raph.anticheat.capture.TraceStore;
 import me.raph.anticheat.config.PluginConfig;
@@ -25,6 +27,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +41,13 @@ import java.util.function.Supplier;
  * /ac record stop &lt;player&gt;        end a recording early (same keep rule as a quit)
  * /ac traces                      kept traces, newest first, with their triggers
  * /ac traces delete &lt;file&gt;        delete a kept trace
+ * </pre>
+ * and the rolling buffers ({@code anticheat.vouch}):
+ * <pre>
+ * /ac watch &lt;player&gt; [minutes]    keep their last minutes in memory
+ * /ac unwatch &lt;player&gt;            stop
+ * /ac vouch &lt;player&gt; [minutes] [note]   they play legit: save the window if something flagged in it
+ * /ac fp &lt;player&gt; [minutes]       save the window as a suspected false positive
  * </pre>
  */
 final class CaptureCommand {
@@ -59,8 +69,53 @@ final class CaptureCommand {
         return sender.hasPermission(Permissions.COMMAND) && sender.hasPermission(Permissions.RECORD);
     }
 
+    static boolean allowedToVouch(CommandSourceStack source) {
+        CommandSender sender = source.getSender();
+        return sender.hasPermission(Permissions.COMMAND) && sender.hasPermission(Permissions.VOUCH);
+    }
+
     List<LiteralCommandNode<CommandSourceStack>> nodes() {
         return List.of(
+                Commands.literal("watch")
+                        .requires(CaptureCommand::allowedToVouch)
+                        .then(Commands.argument("player", ArgumentTypes.player())
+                                      .executes(ctx -> watch(ctx.getSource().getSender(), player(ctx),
+                                              config.get().capture().buffers().watchMinutes()))
+                                      .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 30))
+                                                    .executes(ctx -> watch(ctx.getSource().getSender(), player(ctx),
+                                                            IntegerArgumentType.getInteger(ctx, "minutes")))))
+                        .build(),
+                Commands.literal("unwatch")
+                        .requires(CaptureCommand::allowedToVouch)
+                        .then(Commands.argument("player", ArgumentTypes.player())
+                                      .executes(ctx -> unwatch(ctx.getSource().getSender(), player(ctx))))
+                        .build(),
+                Commands.literal("vouch")
+                        .requires(CaptureCommand::allowedToVouch)
+                        .then(Commands.argument("player", ArgumentTypes.player())
+                                      .executes(ctx -> vouch(ctx.getSource().getSender(), player(ctx),
+                                              config.get().capture().buffers().watchMinutes(), null))
+                                      .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 30))
+                                                    .executes(ctx -> vouch(ctx.getSource().getSender(), player(ctx),
+                                                            IntegerArgumentType.getInteger(ctx, "minutes"), null))
+                                                    .then(Commands.argument("note", StringArgumentType.greedyString())
+                                                                  .executes(ctx -> vouch(ctx.getSource().getSender(),
+                                                                          player(ctx),
+                                                                          IntegerArgumentType.getInteger(ctx,
+                                                                                  "minutes"),
+                                                                          StringArgumentType.getString(ctx,
+                                                                                  "note"))))))
+                        .build(),
+                Commands.literal("fp")
+                        .requires(CaptureCommand::allowedToVouch)
+                        .then(Commands.argument("player", ArgumentTypes.player())
+                                      .executes(ctx -> falsePositive(ctx.getSource().getSender(), player(ctx),
+                                              config.get().capture().buffers().watchMinutes()))
+                                      .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 30))
+                                                    .executes(ctx -> falsePositive(ctx.getSource().getSender(),
+                                                            player(ctx),
+                                                            IntegerArgumentType.getInteger(ctx, "minutes")))))
+                        .build(),
                 Commands.literal("sessions")
                         .requires(CaptureCommand::allowed)
                         .executes(ctx -> sessions(ctx.getSource().getSender()))
@@ -83,10 +138,16 @@ final class CaptureCommand {
     }
 
     static void help(CommandSender sender) {
+        if (sender.hasPermission(Permissions.VOUCH)) {
+            line(sender, "/ac watch <player> [minutes]", "Keep their last minutes in memory, to vouch for them");
+            line(sender, "/ac unwatch <player>", "Stop watching them");
+            line(sender, "/ac vouch <player> [minutes] [note]", "They play legit: save what flagged them");
+            line(sender, "/ac fp <player> [minutes]", "Save their last minutes as a suspected false positive");
+        }
         if (!sender.hasPermission(Permissions.RECORD)) {
             return;
         }
-        line(sender, "/ac sessions", "Running recordings and their triggers so far");
+        line(sender, "/ac sessions", "Running recordings and buffers, with their triggers so far");
         line(sender, "/ac record stop <player>", "End a recording now (kept only if something flagged)");
         line(sender, "/ac traces", "Kept traces, newest first");
     }
@@ -107,6 +168,20 @@ final class CaptureCommand {
 
     private int sessions(CommandSender sender) {
         List<Recording> recordings = List.copyOf(capture.recordings());
+        List<RollingBuffer> buffers = List.copyOf(capture.buffers());
+        if (!buffers.isEmpty()) {
+            sender.sendMessage(Component.text("Rolling buffers (" + buffers.size() + "):", NamedTextColor.GOLD));
+            long now = System.currentTimeMillis();
+            for (RollingBuffer buffer : buffers) {
+                long triggers = buffer.outcomes().stream().filter(outcome -> outcome.kind().isTrigger()).count();
+                sender.sendMessage(Component.text(" " + buffer.playerName(), NamedTextColor.YELLOW)
+                        .append(Component.text(String.format(Locale.ROOT, "  %s  keeps %s  holds %s  triggers=%d  %s",
+                                buffer.isWatched() ? "watched" : "background", duration(buffer.keepMillis()),
+                                duration(buffer.oldestMillis() == Long.MAX_VALUE ? 0L
+                                        : now - buffer.oldestMillis()), triggers, size(buffer.bytes())),
+                                NamedTextColor.GRAY)));
+            }
+        }
         if (recordings.isEmpty()) {
             sender.sendMessage(Component.text(config.get().capture().sessions()
                     ? "Nobody is being recorded."
@@ -138,6 +213,52 @@ final class CaptureCommand {
         sender.sendMessage(Component.text("Stopped recording " + target.getName()
                 + ". It is kept only if something flagged.", NamedTextColor.GREEN));
         return Command.SINGLE_SUCCESS;
+    }
+
+    private int watch(CommandSender sender, Player target, int minutes) {
+        CaptureManager.WatchResult result = capture.watch(target.getUniqueId(), minutes);
+        String name = target.getName();
+        switch (result) {
+            case STARTED -> sender.sendMessage(Component.text("Watching " + name + ": from now on their last " + minutes
+                    + " minutes stay in memory. /ac vouch " + name + " saves what flagged them.", NamedTextColor.GREEN));
+            case EXTENDED -> sender.sendMessage(Component.text(name + " already had a buffer: it now keeps at least "
+                    + minutes + " minutes.", NamedTextColor.GREEN));
+            case RECORDED -> sender.sendMessage(Component.text(name + " is recorded from the join: their session is"
+                    + " kept at the quit if anything flagged.", NamedTextColor.YELLOW));
+            case NOT_TRACKED -> sender.sendMessage(Component.text(name + " is not tracked.", NamedTextColor.RED));
+            case UNAVAILABLE -> sender.sendMessage(Component.text("Buffers are not available yet.",
+                    NamedTextColor.RED));
+        }
+        return result == CaptureManager.WatchResult.STARTED || result == CaptureManager.WatchResult.EXTENDED
+                ? Command.SINGLE_SUCCESS : 0;
+    }
+
+    private int unwatch(CommandSender sender, Player target) {
+        if (!capture.unwatch(target.getUniqueId())) {
+            sender.sendMessage(Component.text(target.getName() + " is not watched.", NamedTextColor.RED));
+            return 0;
+        }
+        sender.sendMessage(Component.text("Stopped watching " + target.getName() + ".", NamedTextColor.GREEN));
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private int vouch(CommandSender sender, Player target, int minutes, @Nullable String note) {
+        return reply(sender, capture.vouch(target.getUniqueId(), minutes, note, sender.getName()));
+    }
+
+    private int falsePositive(CommandSender sender, Player target, int minutes) {
+        return reply(sender, capture.reportWindow(target.getUniqueId(), minutes, sender.getName()));
+    }
+
+    private int reply(CommandSender sender, CaptureManager.SaveResult result) {
+        sender.sendMessage(Component.text(result.message(), result.saved() ? NamedTextColor.GREEN
+                : NamedTextColor.RED));
+        if (result.file() != null) {
+            result.file().whenComplete((file, error) -> MainThread.run(plugin, () -> sender.sendMessage(error == null
+                    ? Component.text("Written to traces/inbox/" + file.getFileName() + ".", NamedTextColor.GRAY)
+                    : Component.text("Could not write it: " + error.getMessage(), NamedTextColor.RED))));
+        }
+        return result.saved() ? Command.SINGLE_SUCCESS : 0;
     }
 
     private int traces(CommandSender sender) {

@@ -93,4 +93,20 @@ capture:
     max-total-mb: 2048
     # Kept traces older than this are deleted.
     max-age-days: 30
+  # Rolling buffers: the last minutes of a player, kept in memory and saved only when asked (/ac vouch, the [FP]
+  # button on alerts, a punishment). A saved window starts at a keyframe; the first 5 seconds of its replay are a
+  # warm-up whose flags do not count.
+  buffers:
+    # Every player keeps this many seconds (for example 60). 0: off, only players under /ac watch have a buffer.
+    background-seconds: 0
+    # How many minutes /ac watch keeps when no duration is given (1 to 30).
+    watch-minutes: 5
+    # A keyframe every this many seconds (5 to 300).
+    keyframe-seconds: 30
+    # When a punishment command runs for a buffered player, save this many seconds as "auto-punish", so a
+    # wrongful kick can be checked. 0: off.
+    punish-seconds: 60
+    # Memory caps. Above them the oldest part of a buffer is dropped, with a console warning.
+    max-player-mb: 16
+    max-total-mb: 256
   consent-text: "This server records your gameplay to find anticheat false positives. Confirm that you use an unmodified vanilla Minecraft client: no mods, no modded launcher clients, no cheats."

@@ -1,7 +1,7 @@
 # False positive testing: the combined plan
 
-Status: phase 0 (spikes), phase 1 (Flight Recorder, session mode), phase 2 (Proving Ground v1) and phase 3 (Replay
-Lab) are built; the rest is a plan. Branch: `feat/player-action-test-suite`.
+Status: phase 0 (spikes), phase 1 (Flight Recorder, session mode), phase 2 (Proving Ground v1), phase 3 (Replay
+Lab) and phase 5 (Vouch) are built; the rest is a plan. Branch: `feat/player-action-test-suite`.
 
 This document decides how the three ideas from the review (a recorded play map, an automated straight-line course,
 staff-vouched recordings from real players) and the first proposal (`docs/vanilla-test-suite-plan.md`, scripted
@@ -98,7 +98,7 @@ skip, count or copy entries without decoding them (trimming, crash scans). Code:
 
 | Entry | Content |
 |---|---|
-| `Header` | JSON (`TraceHeader`): format version, plugin version, server version, Minecraft version, server and client protocol, player UUID and name, client brand, source (`session`, `bot`) and labels, consent attestation, `keep-on` and whether near misses were looked for, the full `config.yml` text, Grim bridge running, redactions applied, start and end time, end reason, outcome counts and the first 200 triggers |
+| `Header` | JSON (`TraceHeader`): format version, plugin version, server version, Minecraft version, server and client protocol, player UUID and name, client brand, source (`session`, `bot`, `watch`, `background`) and labels, consent attestation, `keep-on` and whether near misses were looked for, the full `config.yml` text, Grim bridge running, redactions applied, start and end time, end reason, outcome counts and the first 200 triggers; for a window saved from a rolling buffer, the window (2.4): keyframe time, warm-up, reason, who saved it, note, the flag it was saved for, why a vouch was rejected |
 | `Step(step, millis, nanos, tick)` | a pipeline step started with its frozen clock: `JOIN` (the player's data is created), `DRAIN` (the dispatcher drains the inbox), `TICK` (`PlayerDataManager.tick`) |
 | `Input(nanos, record)` | one input as the dispatcher processed it: a decoded `ClientPacket` or `ServerPacket` record, or a Grim bridge `IntegrationInput`, with the time it was received |
 | `Answer(question, argument, value)` | every value the pipeline took from Bukkit instead of packets, through `ServerView` (2.6) |
@@ -106,7 +106,9 @@ skip, count or copy entries without decoding them (trimming, crash scans). Code:
 | `Outcome(kind, check, value, detail, millis)` | everything held against the player: flag, near miss, setback, check failure, kick, plus flags suppressed by an exemption |
 | `Note(kind, text)` | free text: tester bookmarks, zones entered, Line segments (phase 2 and 4) |
 | `End(millis, reason)` | the recording ended normally (`quit`, `stopped`, `rejoined`, `shutdown`); a trace without it was cut off |
-| `Keyframe(...)` | rolling buffers only, phase 5: a snapshot to start a replay from the middle of a session (2.4) |
+
+A window saved from a rolling buffer needs no entry type of its own: its keyframe is a join made of the same entries
+(2.4).
 
 `./gradlew traceDump --args="<file>"` prints any trace as JSON lines; `./gradlew traceReport --args="<file>"` writes
 an HTML page with the header, a speed timeline and, for every trigger, everything processed in the 2 s before it.
@@ -129,8 +131,8 @@ an HTML page with the header, a speed timeline and, for every trigger, everythin
 | Mode | Started by | Records | Used for |
 |---|---|---|---|
 | Session | joining a server with `capture.sessions` on (the test map): after the consent dialog for real players (2.10), at once for bots | everything from the join to the quit, streamed to a temporary file | the Proving Ground, The Line |
-| Watch | `/ac watch <player>`, or GUI | a rolling buffer, default 5 minutes, with keyframes | staff observing a player before vouching |
-| Background | config `capture.background-seconds` (default 0, off) | a short rolling buffer for every player, for example 60 s | catching a false positive nobody expected |
+| Watch | `/ac watch <player> [minutes]`, or GUI; `/ac unwatch <player>` | a rolling buffer, default 5 minutes (`capture.buffers.watch-minutes`), with keyframes | staff observing a player before vouching |
+| Background | config `capture.buffers.background-seconds` (default 0, off) | a short rolling buffer for every player, for example 60 s | catching a false positive nobody expected |
 
 Session mode has two kinds of players:
 
@@ -139,25 +141,48 @@ Session mode has two kinds of players:
 - **Real players**: anyone who joins the test map is asked, before entering the world, to confirm that they use a
   vanilla client and no cheats (2.10). Only a player who confirmed is recorded.
 
+Rolling buffers and session mode do not mix. On a server with `capture.sessions` on, players who confirmed are
+recorded whole and the others (who declined) join unrecorded, with no buffer either. Elsewhere, rolling buffers need
+no consent: they stay in memory, only staff (`anticheat.vouch`) or a punishment write one to disk, and the file
+stays on the server (2.7).
+
 Whatever the mode, a recording is kept only if something flagged in it (2.9). Triggers that save a rolling buffer:
 
 - **Vouch**: `/ac vouch <player> [minutes] [note]`, or the GUI button: saves the window as `staff-vouched` if it
-  holds a flag.
-- **False positive button**: alerts get a clickable `[FP]`. Clicking it saves the window around that flag as
-  `reported-fp`, flag included.
-- **Wrongful kick check**: optionally, when AntiCheat punishes a player, the last 60 s are saved as `auto-punish`,
-  so a player's "I got kicked for nothing" can be checked.
+  holds a trigger. A vouch rejected automatically (5.3) is still saved, as `suspect`, with the reason.
+- **False positive report**: alerts get a clickable `[FP]` (staff with `anticheat.vouch`). Clicking it saves the
+  window from 30 s before that flag as `reported-fp`, flag included. `/ac fp <player> [minutes]` and the GUI button
+  do the same for the last minutes, if something triggered in them.
+- **Wrongful kick check**: with `capture.buffers.punish-seconds` above 0 (default 60), when AntiCheat punishes a
+  player who has a buffer, the last 60 s are saved as `auto-punish` (at most once per 60 s per player), so a
+  player's "I got kicked for nothing" can be checked.
 
 ### 2.4 Keyframes (rolling buffers only)
 
 A replay normally starts from a join, where the pipeline starts from scratch anyway. A rolling buffer starts in the
-middle of a session, so it needs a starting state:
+middle of a session, so it needs a starting state (`capture/Keyframes`, `capture/RollingBuffer`):
 
-- every 30 s the recorder writes a keyframe: the client view (`ClientPlayer`, `ClientInventory`, the tracked
-  entities, the chunks within 4 chunks of the player) and the position;
-- a saved window starts at its oldest keyframe;
-- the replay loads the keyframe as if the player had just joined with that view, applies the join exemption, and
-  ignores flags during a 2 s warm-up.
+- A buffer is a list of segments. Every `capture.buffers.keyframe-seconds` (default 30 s) a new segment starts with
+  a keyframe; the first one of a player buffered from the join starts with the join itself. Finished segments are
+  deflated. The oldest one goes once the next one can start every window the kept duration asks for.
+- A keyframe is a join made on the side. A throwaway copy of the player's data is created as if they had just
+  joined; what it asks the server is read without side effects (`ServerView.peek`, a setback never runs) and
+  recorded. It then gets the events that restore the pipeline (Grim bridge, bypass, the VL of each check, running
+  exemptions) and server packets that rebuild the client view: tracked entities with their flags and pose,
+  passengers, the player's own attributes, cooldowns, world border, camera, open container, pending knockback,
+  transactions still in flight (with the time they left) and the teleport still awaited. A replay that starts at
+  the keyframe does exactly the same.
+- Not in a keyframe: chunks (no check reads the client world yet; once one does, keyframes must carry the chunks
+  around the player), what checks remember, a move in progress.
+- **Warm-up**: 5 s (the 3 s join exemption the copy starts with, then 2 s). The copy is not the live data yet: its
+  first move resyncs instead of being checked, so it does not ask exactly what the live data asked. The warm-up is
+  therefore replayed leniently, even in strict mode, and its outcomes are not compared. Where it ends, the buffer
+  writes the live VL of every check (events that change nothing live), so flags the replay could not reproduce in
+  the warm-up do not shift the VL of every flag after it. From there on the replay is strict.
+- A saved window starts at the newest keyframe whose warm-up is over at the start of the window, or at the join
+  (no warm-up). `traceReport` shows the window and marks triggers inside the warm-up.
+- Memory: `capture.buffers.max-player-mb` (default 16) and `max-total-mb` (default 256); past a cap the oldest
+  segments go, with a console warning at most once a minute.
 
 Sessions recorded from the join never need keyframes, which is why session mode comes first (section 8). Asking
 real players for consent before they enter the world (2.10) is what lets their sessions start at the join too.
@@ -219,12 +244,14 @@ Traces hold everything a player sent. Defaults:
 ### 2.8 Commands and GUI
 
 - Built (phase 1, permission `anticheat.record`): `/ac sessions` (running recordings: who, labels, since when,
-  triggers so far, size, a `[stop]` button), `/ac record stop <player>` (end a recording early, same keep rule),
-  `/ac traces` (kept traces newest first, with labels, age, size and triggers, a `[delete]` button),
-  `/ac traces delete <file>`.
-- Phase 5: `/ac watch <player> [minutes]`, `/ac vouch <player> [minutes] [note]`.
-- Player menu (`gui/PlayerMenu`): *Watch (keep 5 min)*, *Vouch legit (save)*, *Save as suspected false positive*,
-  with the recording state shown on the player's icon.
+  triggers so far, size, a `[stop]` button; rolling buffers too), `/ac record stop <player>` (end a recording early,
+  same keep rule), `/ac traces` (kept traces newest first, with labels, age, size and triggers, a `[delete]`
+  button), `/ac traces delete <file>`.
+- Built (phase 5, permission `anticheat.vouch`): `/ac watch <player> [minutes]`, `/ac unwatch <player>`,
+  `/ac vouch <player> [minutes] [note]`, `/ac fp <player> [minutes]`. Each answers at once and names the file once
+  it is written.
+- Player menu (`gui/PlayerMenu`): *Watch* / *Stop watching*, *Vouch legit (save)*, *Save as suspected false
+  positive*, with the recorder state shown on the player's icon.
 - Alerts: the `[FP]` button (2.3).
 
 ### 2.9 Keep only what flagged
@@ -238,8 +265,9 @@ misses count because a check that came close on a good connection is the one tha
   - no trigger: the file is deleted;
   - a trigger: the file is trimmed 30 s after the last trigger (the start stays, the replay needs the join), moved
     to `traces/inbox/`, and staff with alerts on get a message naming it.
-- **Rolling buffers**: a vouch saves only a window that holds a trigger; otherwise it answers "nothing flagged in the
-  last 5 minutes, nothing saved". The `[FP]` button and the wrongful kick check always have one.
+- **Rolling buffers**: a vouch (or `/ac fp`) saves only a window that holds a trigger; otherwise it answers
+  "nothing flagged in the last 5 minutes: nothing saved". The `[FP]` button and the wrongful kick check always
+  have one.
 - **Bots**: the launcher first replays every trace with the same jar for the fidelity check (3.2), then deletes the
   clean ones.
 - **Summary line**: every session leaves one line in `traces/sessions.log`: start, source, player, labels,
@@ -346,7 +374,7 @@ also replay its own fresh traces with the same jar (phase 4).
   (`issue`, `until`, `reason`).
 - Labels, in order of trust: `verified-vanilla` (Proving Ground with a vanilla client, The Line), `tester-modded`
   (Proving Ground with a modded client), `staff-vouched`, `reported-fp`, plus `canary`. `suspect` traces are never
-  promoted.
+  promoted as legit (`corpusPromote` refuses), only as a canary.
 - Only flagged recordings exist, so every new trace is either a false positive or a cheater (or a bot artifact);
   the review decides which.
 - New traces land in the server's inbox. A developer looks at the replay report, then promotes them:
@@ -503,13 +531,14 @@ a few minutes. Nightly: every pass under `lan`, `average`, `poor`, with and with
 ### 5.1 The staff flow
 
 1. A staff member watches a player they believe is legit: `/ac watch <player>` or the GUI. The rolling buffer is now
-   5 minutes for that player.
+   5 minutes for that player (`/ac unwatch` goes back to the background buffer, or none).
 2. They decide the player is legit: `/ac vouch <player> 5 "known player, survival build session"` or the GUI
    button.
 3. If AntiCheat flagged that player inside the window, the window is saved as a `staff-vouched` trace with who
    vouched and the note, and each flag in it is a strong false positive candidate with a full recording. If nothing
    flagged, nothing is saved and the command says so (2.9).
-4. Separately, any staff member seeing a suspicious alert clicks `[FP]` on it to save the window around it.
+4. Separately, any staff member seeing a suspicious alert clicks `[FP]` on it to save the window around it, or
+   runs `/ac fp <player>` for the last minutes.
 
 ### 5.2 What vouched traces are best at
 
@@ -524,7 +553,8 @@ So:
 
 - the trace records who vouched, when, and the client brand;
 - a window is rejected automatically if Grim flagged the player in it, or if a check marked high-confidence flagged
-  (packet checks such as `BadPacketsA`, which a vanilla client cannot trigger);
+  (the `PACKET` category, such as `BadPacketsA`, which a vanilla client cannot trigger); it is still saved, labelled
+  `suspect` with the reason, and `corpusPromote` refuses it as legit;
 - vouched traces enter the corpus only after a developer reviews the replay report;
 - corpus results are reported per label, so a false positive seen only in `staff-vouched` traces is weighed
   differently from one seen in `verified-vanilla` traces.
@@ -554,7 +584,7 @@ corpus shows gaps the three sources leave, most likely automated combat with aim
 
 ```
 src/main/java/me/raph/anticheat/
-  capture/      Flight Recorder: recorder, sessions and consent dialog, keep rule, ring buffers, keyframes,
+  capture/      Flight Recorder: recorder, sessions and consent dialog, keep rule, rolling buffers, keyframes,
                 trace writer, redaction, vouch
   api/          AntiCheatApi service (recorded, kept trace, notes, labels) and OutcomeEvent
   (Clock and ServerView seams where 2.6 lists them)
@@ -582,7 +612,7 @@ Ordered so the Proving Ground is playable early, and every recording made from t
 | 2. Proving Ground v1 (built) | `AntiCheatApi` and `OutcomeEvent`, Grim witness, stage plugin, map generator from code, first zones (surfaces, ice, parkour, water, drops, launch pad, arena without the PvP pit, build yard), checklists with runs and styles, zone and station notes in the trace report, bookmarks, `/pg`, session JSON | you can play a full session on the test map and get a false positive report | M |
 | 3. Replay Lab (built) | replay `ServerView` serving recorded answers, strict and lenient, `ReplayHarness`, fidelity test, `VanillaCorpusTest`, `replay`, `replayCompare`, corpus promotion, canary traces | traces from phase 2 replay with the exact live outcome; `./gradlew test` runs the corpus | M |
 | 4. The Line | agent, Line layout with the first 30 segments, passes, stage sequencer, launcher, verdicts, Grim and vanilla validity oracles, self-replay fidelity check | `./gradlew -p e2e line` runs unattended and writes verdicts | M |
-| 5. Vouch | rolling buffers, keyframes, watch, vouch, GUI buttons, `[FP]` alert button, auto-punish saves, caps, retention, trust labels and automatic rejection | a vouch over a window with a flag produces a trace that replays (after warm-up) with the live outcome; a vouch over a clean window saves nothing | L |
+| 5. Vouch (built) | rolling buffers, keyframes, watch, vouch, GUI buttons, `[FP]` alert button, auto-punish saves, caps, retention, trust labels and automatic rejection | a vouch over a window with a flag produces a trace that replays (after warm-up) with the live outcome; a vouch over a clean window saves nothing | L |
 | 6. Conditions and CI | proxy profiles, client FPS and freezes, server lag, matrix, all Line segments and remaining zones; CI: corpus on every pull request, Line smoke on relevant ones, Line matrix nightly | the nightly matrix runs and posts its report | M |
 | 7. Optional | module 4, older clients through ViaVersion, more zones | as needed | L |
 
@@ -606,8 +636,8 @@ Ordered so the Proving Ground is playable early, and every recording made from t
 
 ## 10. Decisions needed
 
-1. **Background buffer in production**: off by default with per-player watch (recommended until phase 1 measures
-   the cost), or a short buffer for everyone?
+1. **Background buffer in production**: off by default with per-player watch (what is built: `background-seconds`
+   is 0), or a short buffer for everyone? Measure memory on a real server before turning it on.
 2. **Corpus storage**: in this repository with Git LFS, or a separate repository?
 3. **CI target** for The Line: GitHub-hosted Linux with a virtual display, or a self-hosted runner.
 

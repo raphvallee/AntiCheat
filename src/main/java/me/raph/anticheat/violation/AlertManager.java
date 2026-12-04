@@ -6,12 +6,14 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -32,6 +34,7 @@ public final class AlertManager {
      * Suspect UUID to (check id to epoch millis of the last alert).
      */
     private final Map<UUID, Map<String, Long>> lastAlert = new ConcurrentHashMap<>();
+    private volatile Function<Violation, @Nullable Component> buttons = violation -> null;
 
     public AlertManager(Plugin plugin, Supplier<PluginConfig> config) {
         this.plugin = plugin;
@@ -69,11 +72,22 @@ public final class AlertManager {
         }
 
         Component message = LEGACY.deserialize(format(current.alertFormat(), violation));
+        Component extra = buttons.apply(violation);
+        if (extra != null) {
+            message = message.append(extra);
+        }
         for (Player staff : plugin.getServer().getOnlinePlayers()) {
             if (staff.hasPermission(PERMISSION) && !alertsOff.contains(staff.getUniqueId())) {
                 staff.sendMessage(message);
             }
         }
+    }
+
+    /**
+     * Adds buttons after each alert, for example the flight recorder's {@code [FP]}; {@code null} adds nothing.
+     */
+    public void setButtons(Function<Violation, @Nullable Component> buttons) {
+        this.buttons = buttons;
     }
 
     /**

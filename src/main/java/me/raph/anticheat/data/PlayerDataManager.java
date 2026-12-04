@@ -9,6 +9,7 @@ import me.raph.anticheat.network.PlayerConnection;
 import me.raph.anticheat.server.BukkitServerView;
 import me.raph.anticheat.server.Outcome;
 import me.raph.anticheat.server.ServerEvent;
+import me.raph.anticheat.server.ServerView;
 import me.raph.anticheat.server.Step;
 import me.raph.anticheat.server.TraceSink;
 import me.raph.anticheat.violation.Violation;
@@ -101,6 +102,16 @@ public final class PlayerDataManager {
         // TODO(decision): logged at info so leaks are easy to spot while testing; lower to debug once stable.
         plugin.getSLF4JLogger().info("Created data for {} ({} tracked)", player.getName(), players.size());
         return data;
+    }
+
+    /**
+     * A throwaway copy of a player's data, never registered: what a fresh join builds, reading the server through
+     * {@code server}. Keyframes build one to record the answers a replay asks when it starts there. Nothing it does
+     * reaches the player or the server: no violation is handled, no packet is sent.
+     */
+    public PlayerData detached(Player player, ServerView server) {
+        return new PlayerData(player, plugin, config, violation -> {
+        }, registry, new PlayerConnection(null), server);
     }
 
     /**

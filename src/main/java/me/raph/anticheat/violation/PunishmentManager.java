@@ -6,6 +6,7 @@ import org.bukkit.plugin.Plugin;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -25,6 +26,8 @@ public final class PunishmentManager {
     private final Predicate<UUID> exempt;
     private final Predicate<UUID> bypassing;
     private final Map<UUID, Map<String, Double>> owed = new ConcurrentHashMap<>();
+    private volatile Consumer<Violation> beforePunish = violation -> {
+    };
 
     /**
      * @param exempt    players that must not be punished right now, but owe what they cross meanwhile
@@ -102,6 +105,11 @@ public final class PunishmentManager {
         if (due.isEmpty()) {
             return;
         }
+        try {
+            beforePunish.accept(violation);
+        } catch (RuntimeException e) {
+            plugin.getSLF4JLogger().error("Could not prepare the punishment of {}", violation.playerName(), e);
+        }
         CommandSender console = plugin.getServer().getConsoleSender();
         for (List<String> commands : due.values()) {
             for (String command : commands) {
@@ -116,6 +124,14 @@ public final class PunishmentManager {
                 }
             }
         }
+    }
+
+    /**
+     * Runs before the commands of a punishment (a kick would end the player's data): the flight recorder saves
+     * the last seconds of a buffered player there.
+     */
+    public void setBeforePunish(Consumer<Violation> hook) {
+        this.beforePunish = hook;
     }
 
     public void forget(UUID player) {

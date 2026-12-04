@@ -6,6 +6,8 @@ import me.raph.anticheat.capture.TraceReader;
 import me.raph.anticheat.capture.TraceWriter;
 import me.raph.anticheat.server.Outcome;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.RecordComponent;
@@ -77,7 +79,21 @@ public final class Pseudonymizer {
                 name(header.player()), header.brand(), header.source(), labels, header.attestation(),
                 header.keepOn(), header.nearMisses(), header.config(), header.predictionAvailable(),
                 header.redactions(), header.startMillis(), header.endMillis(), header.endReason(),
-                new LinkedHashMap<>(header.outcomes()), header.triggers());
+                new LinkedHashMap<>(header.outcomes()), header.triggers(), window(header));
+    }
+
+    /**
+     * Who saved a window is staff, not a name; the player's name in the note becomes their stand-in.
+     */
+    private TraceHeader.@Nullable Window window(TraceHeader header) {
+        TraceHeader.Window window = header.window();
+        if (window == null) {
+            return null;
+        }
+        String note = window.note() == null ? null
+                : window.note().replace(header.playerName(), name(header.player()));
+        return new TraceHeader.Window(window.keyframeMillis(), window.warmupMillis(), window.reason(),
+                window.by() == null ? null : "staff", note, window.flagMillis(), window.rejected());
     }
 
     private TraceEntry entry(TraceEntry entry, String realName, String standIn) {
