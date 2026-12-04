@@ -1,9 +1,27 @@
 # AntiCheat Proving Ground stage (test servers only, see docs/false-positive-testing.md, section 4).
 
-# Server profile applied to AntiCheat's config.yml at startup:
+# What this server runs: proving-ground (the test map, for people) or line (The Line, for the client agent).
+# The system property stage.mode overrides it (the lineServer task sets it).
+mode: proving-ground
+
+# Server profile applied to AntiCheat's config.yml at startup (line mode always applies "line"):
 #   proving-ground: session recording on (consent dialog), setbacks off, every punishment removed.
+#   line: the same, plus the agent in capture.bots and capture.keep-bot-sessions on.
 #   none: leave AntiCheat's config alone.
 profile: proving-ground
 
 # The world the map is built in (created empty if missing).
 world: proving_ground
+
+# The Line (docs/false-positive-testing.md, section 4.4), in line mode.
+line:
+  # Created and built at every start.
+  world: line
+  # The agent's player name.
+  bot: LineBot1
+  # One pass per input style, in order. The system property line.passes (comma separated) overrides it.
+  passes: [walk, sprint, sprint-jump, sneak, jump-spam, diagonal, auto-jump, toggle-sprint]
+  # The run is aborted if the agent has not joined within this.
+  join-timeout-seconds: 600
+  # Stop the server when the run is over.
+  shutdown: true

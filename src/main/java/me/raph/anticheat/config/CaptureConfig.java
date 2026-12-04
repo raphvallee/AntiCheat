@@ -15,6 +15,8 @@ import java.util.Set;
  * @param allowNonVanillaBrand  record players whose client brand is not {@code vanilla}, labelled
  *                              {@code tester-modded}; when off they join unrecorded
  * @param bots                  names of scripted test clients: recorded without the dialog (lower case)
+ * @param keepBotSessions       keep every bot session whole, flagged or not: The Line replays them all for the
+ *                              fidelity check, then deletes the clean ones
  * @param trimAfterSeconds      a kept session is cut this long after the last trigger
  * @param maxTotalMegabytes     kept traces above this total are deleted, oldest first
  * @param maxAgeDays            kept traces older than this are deleted
@@ -27,6 +29,7 @@ public record CaptureConfig(
         boolean requireConsent,
         boolean allowNonVanillaBrand,
         Set<String> bots,
+        boolean keepBotSessions,
         int trimAfterSeconds,
         int maxTotalMegabytes,
         int maxAgeDays,
@@ -39,7 +42,7 @@ public record CaptureConfig(
             + "clients, no cheats.";
 
     public static final CaptureConfig DEFAULT = new CaptureConfig(false, KeepOn.FLAGS_AND_NEAR_MISSES, false, true,
-            Set.of(), 30, 2048, 30, DEFAULT_CONSENT_TEXT, Buffers.DEFAULT);
+            Set.of(), false, 30, 2048, 30, DEFAULT_CONSENT_TEXT, Buffers.DEFAULT);
 
     public CaptureConfig {
         bots = Set.copyOf(bots.stream().map(name -> name.toLowerCase(Locale.ROOT)).toList());

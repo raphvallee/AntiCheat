@@ -143,6 +143,10 @@ public final class PlayerData {
      */
     private volatile boolean predictionAvailable;
     /**
+     * Largest offset of the prediction engine since {@link #takeMaxPredictionOffset()} was last called, -1 for none.
+     */
+    private double maxPredictionOffset = -1.0;
+    /**
      * Checks whose buffer is at or above the near miss ratio, so a near miss is reported once per climb.
      */
     private final Set<String> nearMiss = new HashSet<>();
@@ -344,9 +348,20 @@ public final class PlayerData {
     }
 
     /**
+     * The largest offset the prediction engine gave since the last call, -1 when it gave none, then starts over.
+     * Main thread only.
+     */
+    public double takeMaxPredictionOffset() {
+        double max = maxPredictionOffset;
+        maxPredictionOffset = -1.0;
+        return max;
+    }
+
+    /**
      * Sends a simulated move to every active {@link PredictionHandler}.
      */
     public void handlePrediction(PredictionUpdate update) {
+        maxPredictionOffset = Math.max(maxPredictionOffset, update.offset());
         if (!predictionHandlers.isEmpty()) {
             dispatch(predictionHandlers, handler -> handler.handlePrediction(update));
         }

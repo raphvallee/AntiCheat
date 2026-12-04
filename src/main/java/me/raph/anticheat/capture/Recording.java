@@ -64,6 +64,10 @@ public final class Recording implements TraceSink {
      * When each throttled note key was last written ({@link #noteThrottled}).
      */
     private final Map<String, Long> lastNotes = new HashMap<>();
+    /**
+     * Kept whole whatever happened ({@link #keepWhole()}).
+     */
+    private boolean keepWhole;
 
     /**
      * Starts a recording: the header is the first entry.
@@ -192,11 +196,19 @@ public final class Recording implements TraceSink {
     }
 
     /**
+     * Keeps this recording whole, flagged or not, never trimmed: a bot session the launcher replays for the fidelity
+     * check ({@code capture.keep-bot-sessions}).
+     */
+    public void keepWhole() {
+        keepWhole = true;
+    }
+
+    /**
      * What the store must do with the file now that the recording ended.
      */
     public TraceStore.Finish finish() {
-        boolean keep = stats.triggerCount() > 0;
-        long cutoff = stats.cutoff(trimAfterMillis);
+        boolean keep = keepWhole || stats.triggerCount() > 0;
+        long cutoff = keepWhole ? Long.MAX_VALUE : stats.cutoff(trimAfterMillis);
         List<String> labels = new ArrayList<>(addedLabels);
         long lastMillis = Math.max(stats.lastStepMillis(), header.startMillis());
         if (keep && lastMillis > cutoff) {

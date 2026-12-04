@@ -126,6 +126,21 @@ public final class ExemptionManager {
     }
 
     /**
+     * Every exemption running right now.
+     */
+    public Set<ExemptType> active() {
+        long now = clock.getAsLong();
+        int liveBits = live;
+        Set<ExemptType> active = EnumSet.noneOf(ExemptType.class);
+        for (ExemptType type : ExemptType.values()) {
+            if (isExempt(type, now, liveBits)) {
+                active.add(type);
+            }
+        }
+        return active;
+    }
+
+    /**
      * Whether the player is exempt for any reason at all.
      */
     public boolean isExemptAny() {

@@ -2,20 +2,37 @@ package me.raph.anticheat.stage;
 
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import me.raph.anticheat.api.AntiCheatApi;
+import me.raph.anticheat.stage.line.LineMode;
+import me.raph.anticheat.stage.line.LineSettings;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Locale;
+
 /**
  * The Proving Ground stage (docs/false-positive-testing.md, module 3): a test-only plugin that applies the test
  * server profile to AntiCheat, builds the test map, runs the zone checklists and shows every flag to the tester who
- * caused it. Never install it on a real server: it rewrites AntiCheat's config and replaces inventories.
+ * caused it. In {@code line} mode it runs The Line for the client agent instead (section 4.4). Never install it on
+ * a real server: it rewrites AntiCheat's config and replaces inventories.
  */
 public final class StagePlugin extends JavaPlugin {
 
+    static final String MODE_PROVING_GROUND = "proving-ground";
+    static final String MODE_LINE = "line";
+
     private @Nullable Stage stage;
+
+    /**
+     * {@code proving-ground} or {@code line}: the config's {@code mode}, unless the system property
+     * {@code stage.mode} says otherwise (the Line server task sets it).
+     */
+    private String mode() {
+        return System.getProperty("stage.mode", getConfig().getString("mode", MODE_PROVING_GROUND))
+                     .trim().toLowerCase(Locale.ROOT);
+    }
 
     @Override
     public void onLoad() {
@@ -25,8 +42,10 @@ public final class StagePlugin extends JavaPlugin {
             getSLF4JLogger().error("AntiCheat is not loaded: the profile is not applied");
             return;
         }
-        Profile.apply(getConfig().getString("profile", Profile.PROVING_GROUND), getDataFolder().getParentFile(),
-                antiCheat, getSLF4JLogger());
+        String profile = mode().equals(MODE_LINE) ? Profile.LINE
+                : getConfig().getString("profile", Profile.PROVING_GROUND);
+        Profile.apply(profile, getConfig().getString("line.bot", LineSettings.DEFAULT_BOT),
+                getDataFolder().getParentFile(), antiCheat, getSLF4JLogger());
     }
 
     @Override
@@ -36,6 +55,15 @@ public final class StagePlugin extends JavaPlugin {
             getSLF4JLogger().error("The AntiCheat API is not available: the stage stays off");
             getServer().getPluginManager().disablePlugin(this);
             return;
+        }
+        String mode = mode();
+        if (mode.equals(MODE_LINE)) {
+            new LineMode(this, api, LineSettings.read(getConfig(), getSLF4JLogger())).start();
+            return;
+        }
+        if (!mode.equals(MODE_PROVING_GROUND)) {
+            getSLF4JLogger().warn("Unknown stage mode '{}', expected {} or {}: running the Proving Ground", mode,
+                    MODE_PROVING_GROUND, MODE_LINE);
         }
         Stage stage = new Stage(this, api, getConfig().getString("world", "proving_ground"));
         this.stage = stage;

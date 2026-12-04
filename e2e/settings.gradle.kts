@@ -2,6 +2,8 @@
 // configures their plugins. Run from the repository root with ./gradlew -p e2e <task>.
 pluginManagement {
     repositories {
+        // Fabric Loom, for the Line's client agent.
+        maven("https://maven.fabricmc.net/")
         gradlePluginPortal()
     }
 }
@@ -14,6 +16,7 @@ dependencyResolutionManagement {
     repositories {
         mavenCentral()
         maven("https://repo.papermc.io/repository/maven-public/")
+        maven("https://maven.fabricmc.net/")
     }
     versionCatalogs {
         create("libs") {
@@ -28,4 +31,4 @@ rootProject.name = "e2e"
 // run on the test servers).
 includeBuild("..")
 
-include("stage")
+include("agent", "line", "stage")

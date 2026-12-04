@@ -14,14 +14,11 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
-import org.bukkit.Difficulty;
 import org.bukkit.GameMode;
-import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
-import org.bukkit.WorldCreator;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
@@ -68,7 +65,7 @@ public final class Stage {
         this.plugin = plugin;
         this.api = api;
         this.layoutKey = new NamespacedKey(plugin, "layout");
-        this.world = createWorld(worldName);
+        this.world = Worlds.testWorld(plugin.getServer(), worldName);
         this.hub = new HubZone();
         List<Zone> all = List.of(hub, new SurfacesZone(), new IceZone(), new ParkourZone(), new WaterZone(),
                 new DropZone(), new LaunchZone(), new ArenaZone(), new BuildZone());
@@ -91,34 +88,6 @@ public final class Stage {
 
     void setChecklist(Checklist checklist) {
         this.checklist = checklist;
-    }
-
-    private World createWorld(String name) {
-        World existing = plugin.getServer().getWorld(name);
-        World created = existing != null ? existing : new WorldCreator(name)
-                .generator(new VoidGenerator())
-                .generateStructures(false)
-                .createWorld();
-        if (created == null) {
-            throw new IllegalStateException("Could not create the world " + name);
-        }
-        created.setSpawnLocation(0, GROUND_Y, 0);
-        created.setDifficulty(Difficulty.EASY);
-        created.setTime(6000L);
-        created.setStorm(false);
-        created.setGameRule(GameRules.ADVANCE_TIME, false);
-        created.setGameRule(GameRules.ADVANCE_WEATHER, false);
-        created.setGameRule(GameRules.SPAWN_MOBS, false);
-        created.setGameRule(GameRules.KEEP_INVENTORY, true);
-        created.setGameRule(GameRules.IMMEDIATE_RESPAWN, true);
-        created.setGameRule(GameRules.MOB_GRIEFING, false);
-        // No crops, melting or fading: the map stays as built.
-        created.setGameRule(GameRules.RANDOM_TICK_SPEED, 0);
-        created.setGameRule(GameRules.FIRE_SPREAD_RADIUS_AROUND_PLAYER, 0);
-        created.setGameRule(GameRules.SPAWN_PHANTOMS, false);
-        created.setGameRule(GameRules.SPAWN_PATROLS, false);
-        created.setGameRule(GameRules.SPAWN_WANDERING_TRADERS, false);
-        return created;
     }
 
     /**

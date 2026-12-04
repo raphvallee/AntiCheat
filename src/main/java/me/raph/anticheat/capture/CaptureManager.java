@@ -3,10 +3,12 @@ package me.raph.anticheat.capture;
 import com.github.retrooper.packetevents.PacketEvents;
 import me.raph.anticheat.Permissions;
 import me.raph.anticheat.api.AntiCheatApi;
+import me.raph.anticheat.api.WitnessEvent;
 import me.raph.anticheat.check.Check;
 import me.raph.anticheat.check.CheckCategory;
 import me.raph.anticheat.config.CaptureConfig;
 import me.raph.anticheat.config.PluginConfig;
+import me.raph.anticheat.data.ExemptType;
 import me.raph.anticheat.data.PlayerData;
 import me.raph.anticheat.data.PlayerDataManager;
 import me.raph.anticheat.server.BukkitServerView;
@@ -198,6 +200,9 @@ public final class CaptureManager implements PlayerDataManager.JoinHook {
         Recording recording = new Recording(store, logger, baseName, header, nearMisses,
                 capture.trimAfterSeconds() * 1000L, this::ended);
         active.put(uuid, recording);
+        if (capture.isBot(name) && capture.keepBotSessions()) {
+            recording.keepWhole();
+        }
         if (!capture.isBot(name)) {
             player.sendMessage(Component.text("You are being recorded to find anticheat false positives. Play"
                     + " normally.", NamedTextColor.YELLOW));
@@ -327,6 +332,29 @@ public final class CaptureManager implements PlayerDataManager.JoinHook {
     }
 
     /**
+     * The largest offset Grim's prediction gave a player since the last call, -1 for none. Main thread.
+     */
+    public double takePredictionOffset(UUID player) {
+        PlayerData data = dataManager.get(player);
+        return data == null ? -1.0 : data.takeMaxPredictionOffset();
+    }
+
+    /**
+     * The exemptions running for a player right now, by name; empty when they have no data. Main thread.
+     */
+    public Set<String> exemptions(UUID player) {
+        PlayerData data = dataManager.get(player);
+        if (data == null) {
+            return Set.of();
+        }
+        Set<String> names = new TreeSet<>();
+        for (ExemptType type : data.exemptions().active()) {
+            names.add(type.name());
+        }
+        return names;
+    }
+
+    /**
      * Adds a label to the recording of {@code player}. Main thread.
      *
      * @return false when the player is not recorded
@@ -344,6 +372,10 @@ public final class CaptureManager implements PlayerDataManager.JoinHook {
         boolean grim = anticheat.equalsIgnoreCase("grim");
         String text = String.format(Locale.ROOT, "%s %s vl=%.2f %s", anticheat, check, vl, verbose).strip();
         long now = System.currentTimeMillis();
+        Player online = plugin.getServer().getPlayer(player);
+        if (online != null) {
+            plugin.getServer().getPluginManager().callEvent(new WitnessEvent(online, anticheat, check, vl));
+        }
         RollingBuffer buffer = buffers.get(player);
         if (buffer != null) {
             buffer.witness(anticheat + "/" + check, grim, check, text, now);

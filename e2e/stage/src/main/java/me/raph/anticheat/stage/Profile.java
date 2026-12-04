@@ -21,22 +21,30 @@ import java.util.Locale;
  *
  * <p>{@code proving-ground}: session recording on (with the consent dialog), setbacks off and every punishment
  * removed, so one false positive never hides the next. Alerts stay as configured.
+ *
+ * <p>{@code line}: the same, plus the Line agent as a bot (recorded without the dialog) whose sessions are kept
+ * whole, so every run can be replayed for the fidelity check.
  */
 final class Profile {
 
     static final String PROVING_GROUND = "proving-ground";
+    static final String LINE = "line";
     static final String NONE = "none";
 
     private Profile() {
     }
 
-    static void apply(String profile, File pluginsFolder, Plugin antiCheat, Logger logger) {
+    /**
+     * @param bot the Line agent's name, for the {@code line} profile
+     */
+    static void apply(String profile, String bot, File pluginsFolder, Plugin antiCheat, Logger logger) {
         if (profile.equalsIgnoreCase(NONE)) {
             return;
         }
-        if (!profile.equalsIgnoreCase(PROVING_GROUND)) {
-            logger.warn("Unknown profile '{}' in config.yml, expected {} or {}: AntiCheat's config is left as is",
-                    profile, PROVING_GROUND, NONE);
+        boolean line = profile.equalsIgnoreCase(LINE);
+        if (!line && !profile.equalsIgnoreCase(PROVING_GROUND)) {
+            logger.warn("Unknown profile '{}' in config.yml, expected {}, {} or {}: AntiCheat's config is left as"
+                    + " is", profile, PROVING_GROUND, LINE, NONE);
             return;
         }
         File file = new File(new File(pluginsFolder, antiCheat.getName()), "config.yml");
@@ -56,6 +64,15 @@ final class Profile {
             List<String> changes = new ArrayList<>();
             set(yaml, "capture.sessions", true, changes);
             set(yaml, "framework.setbacks", false, changes);
+            if (line) {
+                set(yaml, "capture.keep-bot-sessions", true, changes);
+                List<String> bots = new ArrayList<>(yaml.getStringList("capture.bots"));
+                if (bots.stream().noneMatch(name -> name.equalsIgnoreCase(bot))) {
+                    bots.add(bot);
+                    yaml.set("capture.bots", bots);
+                    changes.add("capture.bots+=" + bot);
+                }
+            }
             ConfigurationSection checks = yaml.getConfigurationSection("checks");
             if (checks != null) {
                 for (String check : checks.getKeys(false)) {
@@ -69,8 +86,8 @@ final class Profile {
             }
             if (!changes.isEmpty()) {
                 yaml.save(file);
-                logger.info("Applied the {} profile to AntiCheat's config.yml: {}", PROVING_GROUND,
-                        String.join(", ", changes));
+                logger.info("Applied the {} profile to AntiCheat's config.yml: {}",
+                        profile.toLowerCase(Locale.ROOT), String.join(", ", changes));
             }
         } catch (IOException | InvalidConfigurationException e) {
             logger.error("Could not apply the {} profile to {}", profile.toLowerCase(Locale.ROOT), file, e);
