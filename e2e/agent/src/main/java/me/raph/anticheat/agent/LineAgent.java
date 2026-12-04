@@ -52,6 +52,7 @@ public final class LineAgent implements ClientModInitializer {
             joined = true;
         });
         ClientTickEvents.START_CLIENT_TICK.register(this::tick);
+        WatchMode.register();
     }
 
     private void tick(Minecraft minecraft) {
