@@ -22,10 +22,23 @@ val antiCheatPlugin: Configuration = configurations.create("antiCheatPlugin") {
     }
 }
 
+interface Archives {
+    @get:Inject
+    val operations: ArchiveOperations
+}
+
+// The Line's layout and verdict logic (e2e/line), packed into the stage jar.
+val bundled: Configuration = configurations.create("bundled") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
 dependencies {
     compileOnly(libs.paper.api)
     compileOnly("me.raph:AntiCheat")
     antiCheatPlugin("me.raph:AntiCheat")
+    implementation(project(":line"))
+    bundled(project(":line"))
 }
 
 java {
@@ -54,6 +67,11 @@ tasks {
     withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
         options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-processing", "-Xlint:-serial"))
+    }
+
+    jar {
+        val archives = objects.newInstance<Archives>().operations
+        from(bundled.elements.map { jars -> jars.map { archives.zipTree(it) } })
     }
 
     // Server profile "provingGround" (section 4.1): a Paper server in e2e/stage/run/proving-ground with AntiCheat and
@@ -95,5 +113,57 @@ tasks {
             }
         }
         jvmArgs("-Xms4G", "-Xmx4G", "-Dcom.mojang.eula.agree=true")
+    }
+
+    // The Line's server (section 4.4): a Paper server in e2e/stage/run/line with AntiCheat and the stage in line
+    // mode, on 127.0.0.1:25567, offline mode for the agent. The worlds and both plugin configs are reset at every
+    // start; traces and results stay. ./gradlew -p e2e :stage:lineServer [-PwithGrim] [-Pline.passes=sprint-jump]
+    register<RunServer>("lineServer") {
+        group = "line"
+        description = "Runs the Line server until the run is over"
+        minecraftVersion(libs.versions.minecraft.get())
+        val directory = layout.projectDirectory.dir("run/line").asFile
+        runDirectory(directory)
+        pluginJars(antiCheatPlugin)
+        pluginJars(jar.flatMap { it.archiveFile })
+        doFirst {
+            directory.mkdirs()
+            for (name in listOf("world", "world_nether", "world_the_end", "line")) {
+                directory.resolve(name).deleteRecursively()
+            }
+            directory.resolve("plugins/AntiCheat/config.yml").delete()
+            directory.resolve("plugins/AntiCheatStage/config.yml").delete()
+            directory.resolve("server.properties").writeText(
+                """
+                motd=AntiCheat Line
+                server-ip=127.0.0.1
+                server-port=25567
+                online-mode=false
+                white-list=false
+                enforce-whitelist=false
+                level-type=minecraft\:flat
+                generator-settings={"layers"\:[{"block"\:"minecraft\:bedrock","height"\:1},{"block"\:"minecraft\:stone","height"\:3}],"biome"\:"minecraft\:plains"}
+                generate-structures=false
+                spawn-protection=0
+                difficulty=easy
+                allow-flight=true
+                view-distance=6
+                simulation-distance=6
+                max-players=4
+                """.trimIndent() + "\n"
+            )
+            directory.resolve("bukkit.yml").writeText("settings:\n  allow-end: false\n")
+        }
+        downloadPlugins {
+            if (project.hasProperty("withGrim")) {
+                modrinth("grimac", libs.versions.grimac.get())
+            }
+        }
+        val passes = providers.gradleProperty("line.passes").orElse("")
+        jvmArgumentProviders.add(CommandLineArgumentProvider {
+            val list = passes.get()
+            listOf("-Dstage.mode=line") + (if (list.isBlank()) emptyList() else listOf("-Dline.passes=$list"))
+        })
+        jvmArgs("-Xms2G", "-Xmx2G", "-Dcom.mojang.eula.agree=true")
     }
 }

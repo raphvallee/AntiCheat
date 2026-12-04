@@ -123,6 +123,7 @@ public record PluginConfig(
                 bool(root, "capture.require-consent", def.requireConsent(), warnings),
                 bool(root, "capture.allow-non-vanilla-brand", def.allowNonVanillaBrand(), warnings),
                 java.util.Set.copyOf(bots),
+                bool(root, "capture.keep-bot-sessions", def.keepBotSessions(), warnings),
                 Math.max(0, number(root, "capture.trim-after-seconds", def.trimAfterSeconds(), warnings).intValue()),
                 Math.max(1, number(root, "capture.storage.max-total-mb", def.maxTotalMegabytes(), warnings)
                         .intValue()),

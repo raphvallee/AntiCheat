@@ -9,8 +9,10 @@ import me.raph.anticheat.update.Vec3;
 import org.bukkit.GameMode;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -148,9 +150,15 @@ public sealed interface ServerPacket extends PacketInput {
 
     /**
      * Final attribute values (base plus modifiers) by attribute key, for example
-     * {@code minecraft:entity_interaction_range}.
+     * {@code minecraft:entity_interaction_range}. Sorted by key: the pipeline asks the server about each attribute
+     * in this order, so it must be the same live and in a replay ({@code Map.copyOf} iterates in an order that
+     * changes with every JVM).
      */
     record Attributes(int entityId, Map<String, Double> values) implements ServerPacket {
+
+        public Attributes {
+            values = Collections.unmodifiableSortedMap(new TreeMap<>(values));
+        }
     }
 
     record Effect(int entityId, PotionType type, int amplifier, int durationTicks) implements ServerPacket {

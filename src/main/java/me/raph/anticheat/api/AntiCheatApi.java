@@ -5,12 +5,14 @@ import org.bukkit.entity.Player;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.Set;
 
 /**
  * What other plugins (the Proving Ground stage, test tools) may ask of the anticheat. Registered as a Bukkit service
  * while the plugin is enabled; {@link #get()} finds it. Main thread only.
  *
- * <p>Outcomes (flags, near misses, setbacks) are announced with {@link OutcomeEvent}.
+ * <p>Outcomes (flags, near misses, setbacks) are announced with {@link OutcomeEvent}, flags from another anticheat
+ * with {@link WitnessEvent}.
  */
 public interface AntiCheatApi {
 
@@ -81,4 +83,17 @@ public interface AntiCheatApi {
      * @return false when the player is not recorded
      */
     boolean label(Player player, String label);
+
+    /**
+     * The exemptions running for {@code player} right now, by name ({@code TELEPORT}, {@code VELOCITY},
+     * {@code GLIDING}...): while one runs, movement checks ignore the player. Empty when the player has no data.
+     */
+    Set<String> exemptions(Player player);
+
+    /**
+     * The largest offset between Grim's prediction and the moves of {@code player} since the last call, then starts
+     * over: how far the moves were from what a vanilla client does, as Grim sees it. -1 when Grim predicted nothing
+     * since (no Grim bridge, or no move).
+     */
+    double takePredictionOffset(Player player);
 }

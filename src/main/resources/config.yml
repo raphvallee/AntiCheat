@@ -86,6 +86,8 @@ capture:
   allow-non-vanilla-brand: true
   # Names of scripted test clients (The Line bot): recorded without the dialog.
   bots: []
+  # Keep every bot session whole, flagged or not (The Line replays them all, then deletes the clean ones).
+  keep-bot-sessions: false
   # A kept session is cut this many seconds after the last flag (its start is always kept).
   trim-after-seconds: 30
   storage:

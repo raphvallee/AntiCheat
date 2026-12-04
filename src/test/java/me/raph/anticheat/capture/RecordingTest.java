@@ -226,6 +226,23 @@ class RecordingTest {
     }
 
     @Test
+    void aBotSessionKeptWholeSurvivesWithoutAFlag() throws Exception {
+        TraceStore store = new TraceStore(root, NOPLogger.NOP_LOGGER);
+        AtomicReference<TraceStore.FinishResult> result = new AtomicReference<>();
+        Recording recording = new Recording(store, NOPLogger.NOP_LOGGER, "bot-clean", header(true), true,
+                TRIM_MS, ended -> result.set(store.finish(ended.finish()).join()));
+        recording.keepWhole();
+        play(recording, 5, Map.of());
+        recording.end("quit", START + 5000L);
+        store.close(5000L);
+
+        assertNotNull(result.get().kept(), "kept for the fidelity replay");
+        TraceHeader header = TraceReader.readHeader(result.get().kept());
+        assertFalse(header.labels().contains(TraceHeader.LABEL_TRIMMED));
+        assertTrue(header.triggers().isEmpty());
+    }
+
+    @Test
     void aShortFlaggedSessionIsNotTrimmed() throws Exception {
         TraceStore store = new TraceStore(root, NOPLogger.NOP_LOGGER);
         Session session = record(store, true, 15, Map.of(10, Outcome.Kind.FLAG));

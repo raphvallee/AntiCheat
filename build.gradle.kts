@@ -145,6 +145,14 @@ tasks {
         classpath = sourceSets["test"].runtimeClasspath
         mainClass = "me.raph.anticheat.replay.ReplayCompare"
     }
+    // The end of a Line run (e2e, section 4.4): self-replay of the agent's trace, clean ones deleted.
+    // ./gradlew lineFidelity [--args="[results.json] [--keep] [--no-fail]"]
+    register<JavaExec>("lineFidelity") {
+        group = "anticheat"
+        description = "Replays the trace of the last Line run, deletes it when clean, fails on false positives"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.LineFidelity"
+    }
     register<JavaExec>("corpusPromote") {
         group = "anticheat"
         description = "Copies a kept trace into the regression corpus, pseudonymised"
