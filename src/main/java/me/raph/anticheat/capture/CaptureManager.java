@@ -1,6 +1,7 @@
 package me.raph.anticheat.capture;
 
 import com.github.retrooper.packetevents.PacketEvents;
+import me.raph.anticheat.api.AntiCheatApi;
 import me.raph.anticheat.config.CaptureConfig;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.data.PlayerData;
@@ -257,6 +258,53 @@ public final class CaptureManager implements PlayerDataManager.JoinHook {
             recording.end("shutdown");
         }
         store.close(10_000L);
+    }
+
+    // ---------------------------------------------------------------- notes, labels, witnesses
+
+    /**
+     * Writes a note into the recording of {@code player}. Main thread.
+     *
+     * @return false when the player is not recorded
+     */
+    public boolean note(UUID player, String kind, String text) {
+        Recording recording = active.get(player);
+        return recording != null && recording.note(kind, text, System.currentTimeMillis());
+    }
+
+    /**
+     * Adds a label to the recording of {@code player}. Main thread.
+     *
+     * @return false when the player is not recorded
+     */
+    public boolean label(UUID player, String label) {
+        Recording recording = active.get(player);
+        return recording != null && recording.label(label);
+    }
+
+    /**
+     * Another anticheat flagged {@code player}: noted at most once a second per check, and the recording labelled
+     * so it is never taken for proof of vanilla play. Main thread.
+     */
+    public void witness(UUID player, String anticheat, String check, double vl, String verbose) {
+        Recording recording = active.get(player);
+        if (recording == null) {
+            return;
+        }
+        if (anticheat.equalsIgnoreCase("grim")) {
+            recording.label(AntiCheatApi.LABEL_GRIM_FLAGGED);
+        }
+        String text = String.format(Locale.ROOT, "%s %s vl=%.2f %s", anticheat, check, vl, verbose).strip();
+        recording.noteThrottled(anticheat + "/" + check, 1000L, AntiCheatApi.NOTE_WITNESS,
+                text, System.currentTimeMillis());
+    }
+
+    /**
+     * Where the recording of {@code player} is kept if it ends with a trigger; {@code null} when not recorded.
+     */
+    public @Nullable Path keptTrace(UUID player) {
+        Recording recording = active.get(player);
+        return recording == null ? null : store.inboxFor(recording.baseName());
     }
 
     // ---------------------------------------------------------------- queries

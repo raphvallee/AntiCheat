@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.net.URISyntaxException;
 import java.nio.file.Path;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
@@ -35,6 +36,19 @@ public final class GrimIntegration {
      */
     static final String VIAVERSION = "ViaVersion";
 
+    /**
+     * Told about every flag Grim gives (not cancelled), as an independent witness for recordings. Called on
+     * whatever thread Grim flags on.
+     */
+    @FunctionalInterface
+    public interface Witness {
+
+        Witness NONE = (player, check, vl, verbose) -> {
+        };
+
+        void flagged(UUID player, String check, double vl, String verbose);
+    }
+
     private final @Nullable GrimBridge bridge;
     private final GrimStatus status;
 
@@ -48,9 +62,10 @@ public final class GrimIntegration {
      * thread, on enable. Logs the outcome.
      *
      * @param reloaded whether this enable is a server reload ({@link me.raph.anticheat.ServerReload})
+     * @param witness  told about Grim's flags
      */
     public static GrimIntegration start(Plugin plugin, ConnectionManager connections, Supplier<PluginConfig> config,
-                                        boolean reloaded) {
+                                        boolean reloaded, Witness witness) {
         Plugin grim = plugin.getServer().getPluginManager().getPlugin(PLUGIN_NAME);
         if (grim == null || !grim.isEnabled()) {
             return new GrimIntegration(null, GrimStatus.notInstalled());
@@ -72,7 +87,7 @@ public final class GrimIntegration {
         }
         GrimBridge bridge;
         try {
-            bridge = GrimBridge.start(plugin, connections, config);
+            bridge = GrimBridge.start(plugin, connections, config, witness);
         } catch (RuntimeException | LinkageError e) {
             // Should not happen with a verified build. Run without the bridge rather than fail to enable.
             plugin.getSLF4JLogger().warn("Grim bridge off: GrimAC {} could not be read", version, e);

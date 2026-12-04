@@ -14,7 +14,11 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -52,6 +56,14 @@ public final class Recording implements TraceSink {
     private long endMillis;
     private long bytes;
     private int ticksSinceFlush;
+    /**
+     * Labels added during the session ({@link #label(String)}), written into the header at the end.
+     */
+    private final Set<String> addedLabels = new LinkedHashSet<>();
+    /**
+     * When each throttled note key was last written ({@link #noteThrottled}).
+     */
+    private final Map<String, Long> lastNotes = new HashMap<>();
 
     /**
      * Starts a recording: the header is the first entry.
@@ -120,6 +132,47 @@ public final class Recording implements TraceSink {
         end(reason, System.currentTimeMillis());
     }
 
+    // ---------------------------------------------------------------- notes and labels
+
+    /**
+     * Writes a note at this point of the session. Replays skip notes, and notes do not keep a recording.
+     *
+     * @return false once the recording ended or stopped writing
+     */
+    public boolean note(String kind, String text, long millis) {
+        if (!writing) {
+            return false;
+        }
+        write(new TraceEntry.Note(millis, kind, text));
+        return true;
+    }
+
+    /**
+     * Writes a note unless one with the same {@code key} was written less than {@code intervalMillis} ago (for
+     * witnesses that may fire every tick).
+     */
+    public boolean noteThrottled(String key, long intervalMillis, String kind, String text, long millis) {
+        Long last = lastNotes.get(key);
+        if (last != null && millis - last < intervalMillis) {
+            return false;
+        }
+        lastNotes.put(key, millis);
+        return note(kind, text, millis);
+    }
+
+    /**
+     * Adds a label, written into the header when the recording ends.
+     *
+     * @return false once the recording ended
+     */
+    public boolean label(String label) {
+        if (ended) {
+            return false;
+        }
+        addedLabels.add(label);
+        return true;
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     /**
@@ -144,7 +197,7 @@ public final class Recording implements TraceSink {
     public TraceStore.Finish finish() {
         boolean keep = stats.triggerCount() > 0;
         long cutoff = stats.cutoff(trimAfterMillis);
-        List<String> labels = new ArrayList<>();
+        List<String> labels = new ArrayList<>(addedLabels);
         long lastMillis = Math.max(stats.lastStepMillis(), header.startMillis());
         if (keep && lastMillis > cutoff) {
             labels.add(TraceHeader.LABEL_TRIMMED);

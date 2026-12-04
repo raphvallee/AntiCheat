@@ -6,6 +6,7 @@ import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.api.GrimUser;
 import ac.grim.grimac.api.event.ListenerPriority;
 import ac.grim.grimac.api.event.events.CompletePredictionEvent;
+import ac.grim.grimac.api.event.events.FlagEvent;
 import ac.grim.grimac.api.plugin.GrimPlugin;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.network.ConnectionManager;
@@ -22,7 +23,8 @@ import java.util.function.Supplier;
  *
  * <p>Works in parallel with Grim, never in its place: it listens to {@link CompletePredictionEvent} at
  * {@code MONITOR} and never changes whether it is cancelled, so Grim flags and sets back exactly as it would without
- * this plugin.
+ * this plugin. It also listens to {@link FlagEvent}, the same way, to tell recordings when Grim flagged their player
+ * (an independent witness).
  *
  * <h2>Threads and ordering</h2>
  * Grim fires the event on the player's Netty thread, while it handles the move. The handler copies Grim's state into
@@ -39,24 +41,29 @@ final class GrimBridge {
     private final GrimPlugin owner;
     private final ConnectionManager connections;
     private final Supplier<PluginConfig> config;
+    private final GrimIntegration.Witness witness;
 
     private GrimBridge(GrimAbstractAPI api, GrimPlugin owner, ConnectionManager connections,
-                       Supplier<PluginConfig> config) {
+                       Supplier<PluginConfig> config, GrimIntegration.Witness witness) {
         this.api = api;
         this.owner = owner;
         this.connections = connections;
         this.config = config;
+        this.witness = witness;
     }
 
-    static GrimBridge start(Plugin plugin, ConnectionManager connections, Supplier<PluginConfig> config) {
+    static GrimBridge start(Plugin plugin, ConnectionManager connections, Supplier<PluginConfig> config,
+                            GrimIntegration.Witness witness) {
         GrimAbstractAPI api = plugin.getServer().getServicesManager().load(GrimAbstractAPI.class);
         if (api == null) {
             api = GrimAPIProvider.get();
         }
-        GrimBridge bridge = new GrimBridge(api, api.getGrimPlugin(plugin), connections, config);
+        GrimBridge bridge = new GrimBridge(api, api.getGrimPlugin(plugin), connections, config, witness);
         // MONITOR and ignoreCancelled false: read every simulated move, after any plugin that changes the event.
         api.getEventBus().get(CompletePredictionEvent.class)
                 .onCompletePrediction(bridge.owner, bridge::onPrediction, ListenerPriority.MONITOR, false);
+        api.getEventBus().get(FlagEvent.class).onFlagSupplier(bridge.owner, bridge::onFlag, ListenerPriority.MONITOR,
+                false);
         return bridge;
     }
 
@@ -78,6 +85,19 @@ final class GrimBridge {
         PredictionUpdate update = GrimInternals.read(user, offset);
         if (update != null) {
             connection.inbox().offer(new IntegrationInput.Prediction(update));
+        }
+        return cancelled;
+    }
+
+    /**
+     * Grim's thread. A flag another plugin cancelled did not count, so it is not reported. Returns the cancelled
+     * state unchanged.
+     */
+    private boolean onFlag(GrimUser user, AbstractCheck check, Supplier<String> verbose, boolean cancelled) {
+        if (!cancelled) {
+            String text = verbose == null ? null : verbose.get();
+            witness.flagged(user.getUniqueId(), check.getCheckName(), check.getViolations(),
+                    text == null ? "" : text);
         }
         return cancelled;
     }

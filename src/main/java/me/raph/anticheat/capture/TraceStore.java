@@ -89,6 +89,13 @@ public final class TraceStore {
         return tmp.resolve(baseName + TraceFormat.PART_EXTENSION);
     }
 
+    /**
+     * Where a recording named {@code baseName} goes if it is kept.
+     */
+    public Path inboxFor(String baseName) {
+        return inbox.resolve(baseName + TraceFormat.EXTENSION);
+    }
+
     // ---------------------------------------------------------------- recording
 
     /**
@@ -172,7 +179,7 @@ public final class TraceStore {
             appendSession(finish.summary() + " result=clean");
             return new FinishResult(null, null);
         }
-        Path target = inbox.resolve(finish.baseName() + TraceFormat.EXTENSION);
+        Path target = inboxFor(finish.baseName());
         try {
             copy(finish.part(), target, finish.header(), finish.cutoffMillis());
         } catch (IOException e) {

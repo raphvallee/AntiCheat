@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -47,6 +48,8 @@ public final class PlayerDataManager {
     private final ConnectionManager connections;
     private volatile boolean predictionAvailable;
     private volatile JoinHook joinHook = JoinHook.NONE;
+    private volatile BiConsumer<PlayerData, Outcome> outcomeListener = (data, outcome) -> {
+    };
 
     private int secondsSinceDecay;
 
@@ -86,6 +89,7 @@ public final class PlayerDataManager {
         server.setSink(joinHook.sinkFor(player));
         server.step(Step.JOIN);
         PlayerData data = new PlayerData(player, plugin, config, violationSink, registry, connection, server);
+        data.onOutcome(outcome -> outcomeListener.accept(data, outcome));
         data.setPredictionAvailable(predictionAvailable);
         data.join(JOIN_EXEMPT_MS);
         restoreVl(data);
@@ -259,6 +263,14 @@ public final class PlayerDataManager {
 
     public ConnectionManager connections() {
         return connections;
+    }
+
+    /**
+     * Sets what is told about every outcome of every player (the public {@code OutcomeEvent}). For players created
+     * from now on.
+     */
+    public void setOutcomeListener(BiConsumer<PlayerData, Outcome> listener) {
+        this.outcomeListener = listener;
     }
 
     /**
