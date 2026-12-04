@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "me.raph.anticheat.agent.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "KeyMappingMixin",
+    "SDLEventHandlerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

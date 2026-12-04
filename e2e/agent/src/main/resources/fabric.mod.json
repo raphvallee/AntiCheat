@@ -11,6 +11,9 @@
       "me.raph.anticheat.agent.LineAgent"
     ]
   },
+  "mixins": [
+    "anticheat-line-agent.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.20.1",
     "fabric-api": "*",
