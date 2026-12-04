@@ -37,6 +37,8 @@ dependencies {
 
     // The Paper API is needed at test runtime too, because tests build PlayerData around a proxied Player.
     testImplementation(libs.paper.api)
+    // The server provides Netty; offline, PacketEvents still needs it to parse item components (replay/OfflinePacketEvents).
+    testRuntimeOnly(libs.netty.transport)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -67,6 +69,10 @@ bukkitPluginYaml {
         }
         register("anticheat.debug") {
             description = "Use /ac debug. A player with an open debug session is never punished"
+            default = Permission.Default.OP
+        }
+        register("anticheat.record") {
+            description = "Use /ac sessions, /ac record and /ac traces (the flight recorder)"
             default = Permission.Default.OP
         }
     }
@@ -105,6 +111,21 @@ tasks {
 
     assemble {
         dependsOn(shadowJar)
+    }
+
+    // Flight recorder tools (src/test/java/me/raph/anticheat/replay). They decode traces offline with the test
+    // classpath: ./gradlew traceDump --args="<file.actrace>", ./gradlew traceReport --args="<file.actrace>".
+    register<JavaExec>("traceDump") {
+        group = "anticheat"
+        description = "Prints a trace as JSON lines"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.TraceDump"
+    }
+    register<JavaExec>("traceReport") {
+        group = "anticheat"
+        description = "Writes an HTML page of a trace: its triggers and the packets before each"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.TraceReport"
     }
 
     runServer {

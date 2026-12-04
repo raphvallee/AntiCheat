@@ -12,6 +12,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -26,11 +27,17 @@ public final class PacketLimiterListener implements PacketListener {
     private final Plugin plugin;
     private final ConnectionManager connections;
     private final Supplier<PluginConfig> config;
+    private final Consumer<Player> beforeKick;
 
-    public PacketLimiterListener(Plugin plugin, ConnectionManager connections, Supplier<PluginConfig> config) {
+    /**
+     * @param beforeKick called on the main thread just before a player is kicked (a recording notes the kick)
+     */
+    public PacketLimiterListener(Plugin plugin, ConnectionManager connections, Supplier<PluginConfig> config,
+                                 Consumer<Player> beforeKick) {
         this.plugin = plugin;
         this.connections = connections;
         this.config = config;
+        this.beforeKick = beforeKick;
     }
 
     @Override
@@ -63,6 +70,7 @@ public final class PacketLimiterListener implements PacketListener {
             MainThread.run(plugin, () -> {
                 Player player = uuid == null ? null : plugin.getServer().getPlayer(uuid);
                 if (player != null) {
+                    beforeKick.accept(player);
                     player.kick(Component.text(message));
                 }
             });
