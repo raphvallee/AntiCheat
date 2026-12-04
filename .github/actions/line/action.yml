@@ -1,0 +1,67 @@
+name: The Line
+description: Runs the Line (docs/false-positive-testing.md, section 4.4) with a real client under Xvfb and uploads the results.
+
+inputs:
+  passes:
+    description: Comma separated pass styles
+    required: true
+  only:
+    description: Comma separated segment ids to play, empty for all
+    default: ""
+  network:
+    description: "Latency proxy profile: direct (no proxy), lan, average or poor"
+    default: direct
+  lag:
+    description: "Server lag: none, spikes, low-tps or freezes"
+    default: none
+  grim:
+    description: Run Grim next to AntiCheat
+    default: "false"
+  name:
+    description: Name of the uploaded artifact
+    default: line
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "25"
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+    # Xvfb for the client's window, Mesa for software OpenGL and Vulkan (no GPU on the runners).
+    - name: Install Xvfb and Mesa
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends xvfb xauth libgl1 libglx-mesa0 libegl1 \
+          mesa-vulkan-drivers libvulkan1 libpulse0 libasound2t64 || \
+        sudo apt-get install -y -q --no-install-recommends xvfb xauth libgl1 libglx-mesa0 libegl1 \
+          mesa-vulkan-drivers libvulkan1 libpulse0 libasound2
+    - name: Run the Line
+      shell: bash
+      env:
+        LIBGL_ALWAYS_SOFTWARE: "1"
+        PASSES: ${{ inputs.passes }}
+        ONLY: ${{ inputs.only }}
+        NETWORK: ${{ inputs.network }}
+        LAG: ${{ inputs.lag }}
+        GRIM: ${{ inputs.grim }}
+      run: |
+        args=(-p e2e line --console=plain "-Pline.passes=$PASSES" "-Pline.lag=$LAG")
+        if [ -n "$ONLY" ]; then args+=("-Pline.only=$ONLY"); fi
+        if [ "$NETWORK" != "direct" ]; then args+=("-Pline.network=$NETWORK"); fi
+        if [ "$GRIM" = "true" ]; then args+=(-PwithGrim); fi
+        xvfb-run -a -s "-screen 0 1280x720x24" bash ./gradlew "${args[@]}"
+    # Not under act (local testing), whose artifact server does not speak upload-artifact v7.
+    - name: Upload the results
+      if: always() && !env.ACT
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        if-no-files-found: warn
+        path: |
+          e2e/stage/run/line/plugins/AntiCheatStage/line/
+          e2e/stage/run/line/plugins/AntiCheat/traces/
+          e2e/stage/run/line/logs/latest.log
+          e2e/agent/run/line-client/logs/latest.log

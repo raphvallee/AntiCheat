@@ -578,9 +578,103 @@ gave no `FAIL` in 336 segment runs, 9 `WARN` (`boat` in every pass and `jump-pad
 exemptions cover more than half of those segments, a coverage gap to look at) and the 4 sneak `INVALID` the half
 steps fixed, with a faithful self-replay of 37,406 ticks.
 
-Left for phase 6: the proxy and network profiles, FPS caps and freezes, server lag, the matrix, parallel clients,
-the wet line, and the segments of the table above not built yet (berry bushes, vines, bubble columns, currents,
-piston and dispenser launchers, the mob gauntlet, TNT, minecarts).
+#### What is built (phase 6)
+
+**The rest of the segments.** The catalog now has 54 segments (42 before):
+
+| Segment | What it is | Evidence |
+|---|---|---|
+| `berry-bush` | two rows of grown sweet berry bushes: slow, and they hurt while the player moves | reaching the next pad |
+| `vines` | the ladder wall again, with vines | rose 3.5 |
+| `bubble-column` | a pool that is all bubble column, under a glass ceiling three blocks up: the column pops the player out of the water into the air pocket again and again (forward only: a sneaking player does not walk off into water) | rose 0.6 |
+| `current-with`, `current-against` | shallow flowing water from a source down to level 7, with and against the player (upstream with forward and sprint: a sneaking player cannot wade against a current) | reaching the next pad |
+| `slime-launcher` | a row of slime blocks in the lane's center row on one sticky piston, obsidian around it; the stage powers the piston when the player stands on the row; walked with forward only, so a jump is never taken for the lift | rose 0.9 |
+| `piston-shove` | pistons in the north wall, two high, pushing two blocks into the lane as the player passes | shoved 0.5 sideways |
+| `arrows`, `wind-charges` | dispensers in the north wall at chest height; the stage fires each one as the player comes level with it (two ticks ahead, at its speed), until one hits | velocity received; shoved 0.5 sideways |
+| `zombies` | four zombies that cannot walk (speed 0), close enough on both sides of the center row to hit the player as it passes (1 damage) | velocity received |
+| `tnt` | a glass chamber; the stage sets off TNT two blocks north of the player, who has Resistance V from the pad; explosions on the Line never break blocks | shoved 0.8 sideways |
+| `minecart` | place a minecart on powered rails, board it, ride (the stage nudges the still cart once the agent is in, as a powered rail against a block would), get out on the powered rails, walk over the brakes | rode |
+
+Pushes the client simulates itself (pistons, slime, bubble columns, currents) come with no velocity packet, which is
+exactly why they are worth a segment; a new `SHOVE` evidence (the farthest the player got off the lane's center
+line, sideways) proves the sideways ones. Mechanisms are put back as built every time the agent arrives on their
+pad, so a style can come back in a later pass.
+
+What building them taught:
+
+- a piston pushes at most 12 blocks, and slime blocks stick to every neighbour: a 5 by 5 slime floor on 25 pistons
+  never moved. One row of slime blocks in obsidian (which cannot move and is not dragged) on one piston works;
+- firing every dispenser at once hits only a player who happens to be level with the first one: a jumping or
+  slow player was missed in most passes. Each dispenser now fires as the player comes level with it;
+- a minecart started by the rider's forward key alone (vanilla adds 0.001 a tick until the cart is fast enough for
+  powered rails) did not start in one pass out of three, and getting out where the brakes stop the cart missed when
+  they stopped it early; the nudge and the exit on the powered rails fixed both;
+- the slime launcher lifts the player one block every time, but the bounce after it goes from nothing to about 6
+  blocks from one run to the next, the same pass included (where the client's piston tick meets the player, most
+  likely). The proof is the lift, walked without jumping; why the bounce varies is still open;
+- a sneaking player in five rows of berry bushes took long enough to die of them, and cannot wade upstream at all.
+
+**Run only some segments**: `-Pline.only=arrows,tnt` (the canary always plays), for working on a segment without
+playing the whole Line.
+
+**Server lag** (`LineLag`): the stage stalls its main thread, so ticks come late and in bursts, the client's packets
+queue up and the server answers late. Profiles: `spikes` (250 to 750 ms every 4 to 8 s, like a slow autosave or a
+GC pause), `low-tps` (60 ms ticks, about 16 TPS, with a 150 ms hiccup now and then) and `freezes` (2 to 3 s every 20
+to 40 s), seeded (`line.lag.seed`, the same seed stalls at the same ticks), from the agent's first pad to the end of
+the run. `./gradlew -p e2e line -Pline.lag=spikes`, or `line.lag` in the stage config. Each segment records the
+stalls that hit it, and the report says so next to every segment that did not pass.
+
+**Network profiles** (the latency proxy, `e2e/proxy`): a small plain Java TCP proxy between a client and a server on
+127.0.0.1 that delays each direction of every connection by a profile: `lan` adds nothing, `average` adds about 50 ms
+of round trip (25 ms each way, plus or minus 4 ms of jitter), `poor` about 170 ms (85 ms each way, plus or minus 15
+ms) with stalls of 200 to 400 ms every 20 s on average, like a bad wifi that holds traffic and then lets it all go at
+once. Jitter never reorders bytes, and there is no packet loss (TCP would only retransmit). One seed drives it all,
+printed at start with the profile and ports. For the Line, `-Pline.network=lan|average|poor` (and
+`-Pline.network.seed=42`) runs the proxy on 127.0.0.1:25568 in front of the Line server and points the agent at it;
+without it the agent connects directly. The proxy exits on its own 30 s after the agent's last connection closes, or
+with an error if nothing reaches the server within 15 minutes. Testers can put it in front of the Proving Ground:
+`./gradlew -p e2e :proxy:run --args="--profile poor"` listens on 127.0.0.1:25568, forwards to 127.0.0.1:25566 and
+runs until stopped (`--help` lists the options; it never listens on 25565).
+
+**CI** (`.github/workflows/e2e.yml`): manual only (`workflow_dispatch`, from the Actions tab or `gh workflow run
+e2e.yml`), on GitHub-hosted Linux, with a choice of suite:
+
+- `corpus`: the plugin build (which replays the corpus) and the e2e unit tests;
+- `smoke` (default): `corpus`, then one Line run with the passes, segments (`only`), network profile, server lag and
+  Grim chosen in the form;
+- `matrix`: `corpus`, then the eight passes under `lan`, `average` and `poor`, without lag and with `spikes` (six
+  jobs).
+
+The Line runs through a composite action (`.github/actions/line`): Java 25, Xvfb and Mesa (software OpenGL and
+Vulkan, the runners have no GPU), `xvfb-run ./gradlew -p e2e line ...`, then the results, the kept traces and both
+logs as an artifact. Actions are pinned to commit SHAs. It is tested locally with
+[act](https://github.com/nektos/act) and Docker, never on GitHub yet:
+
+```
+act workflow_dispatch -W .github/workflows/e2e.yml -j smoke --input passes=sprint-jump     --input only=stone,gap-2,arrows,boat --input network=poor --input lag=spikes     -P ubuntu-latest=catthehacker/ubuntu:act-latest
+```
+
+Under act the upload steps are skipped (`!env.ACT`): act's artifact server does not speak upload-artifact v7.
+Setting it up taught two things: act cannot resolve these actions' version tags ("unsupported object type"), which
+pinning to SHAs avoids, and `gradlew` was committed without its executable bit, so the launcher now starts the
+nested `lineFidelity` through `sh` and the bit is set.
+
+Runs, on the development machine (Windows) unless said otherwise:
+
+- the eight passes, no lag, direct: 432 segment runs in 41 minutes, no `FAIL`, 24 `WARN`, 4 `INVALID` (the slime
+  launcher bounce and a wind charge shove just under its threshold, both since changed), a faithful self-replay.
+  The trace was kept: `piston-shove` gave a `NEAR_MISS` of `SpeedA` in the sprint and toggle sprint passes, the
+  first finding of the new segments (a piston moves the client by itself, with no velocity from the server). The
+  `WARN`s are the coverage gap phase 4 found (`boat`, now `minecart` too, and `zombies`: the vehicle and velocity
+  exemptions cover more than half of those segments);
+- sprint jump and walk under `poor` and `spikes` (84 stalls, 44 s in all): 108 segment runs, no `FAIL`, one
+  `INVALID` (the jump pad's trigger window was skipped by a 613 ms stall, since fixed: it fires from its dx on), a
+  faithful self-replay;
+- under act (Linux, Xvfb, software rendering): `corpus` passes, and a `smoke` of sprint jump over `stone`, `gap-2`,
+  `arrows` and `boat` through the `poor` proxy with `spikes` passes with a faithful self-replay.
+
+Left for later: client FPS caps and freezes, parallel clients, the wet line (riptide in a rain world), the remaining
+Proving Ground zones, and AdvancedReplay.
 
 ## 5. Vouch in practice (idea 3)
 
@@ -651,12 +745,12 @@ src/test/resources/corpus/
                 promoted traces by label (Git LFS once large)
 e2e/            separate Gradle build, so the plugin build never configures Fabric Loom
   stage/        test-only Paper plugin: map generator, zones, checklists, /pg, session reports; in line mode the
-                Line builder, sequencer, verdicts and results (later lag injection)
+                Line builder, sequencer, verdicts, results and server lag
   line/         the Line as data: styles, segment catalog, layout, the agent's driver, verdicts
   agent/        Fabric client mod: keys and clicks, segment programs, canary path
   build.gradle.kts
-                the launcher: the line task runs server and agent, then lineFidelity (later the proxy and
-                parallel clients)
+                the launcher: the line task runs server, agent and proxy, then lineFidelity (later parallel
+                clients)
   proxy/        latency proxy, also usable alone by testers
   world/        structure templates (.nbt), zone and Line layouts, catalog.yml
 ```
@@ -673,7 +767,7 @@ Ordered so the Proving Ground is playable early, and every recording made from t
 | 3. Replay Lab (built) | replay `ServerView` serving recorded answers, strict and lenient, `ReplayHarness`, fidelity test, `VanillaCorpusTest`, `replay`, `replayCompare`, corpus promotion, canary traces | traces from phase 2 replay with the exact live outcome; `./gradlew test` runs the corpus | M |
 | 4. The Line (built) | agent, Line layout with the first 30 segments, passes, stage sequencer, launcher, verdicts, Grim and vanilla validity oracles, self-replay fidelity check | `./gradlew -p e2e line` runs unattended and writes verdicts | M |
 | 5. Vouch (built) | rolling buffers, keyframes, watch, vouch, GUI buttons, `[FP]` alert button, auto-punish saves, caps, retention, trust labels and automatic rejection | a vouch over a window with a flag produces a trace that replays (after warm-up) with the live outcome; a vouch over a clean window saves nothing | L |
-| 6. Conditions and CI | proxy profiles, client FPS and freezes, server lag, matrix, all Line segments and remaining zones; CI: corpus on every pull request, Line smoke on relevant ones, Line matrix nightly | the nightly matrix runs and posts its report | M |
+| 6. Conditions and CI (built, but FPS) | proxy profiles, client FPS and freezes, server lag, matrix, all Line segments and remaining zones; CI: a manual workflow with the corpus, a Line smoke and the Line matrix, tested locally with act | the matrix runs and uploads its report | M |
 | 7. Optional | module 4, older clients through ViaVersion, more zones | as needed | L |
 
 ## 9. Risks
@@ -699,7 +793,7 @@ Ordered so the Proving Ground is playable early, and every recording made from t
 1. **Background buffer in production**: off by default with per-player watch (what is built: `background-seconds`
    is 0), or a short buffer for everyone? Measure memory on a real server before turning it on.
 2. **Corpus storage**: in this repository with Git LFS, or a separate repository?
-3. **CI target** for The Line: GitHub-hosted Linux with a virtual display, or a self-hosted runner.
 
 Decided: experimental checks count like any other (their flags keep recordings and fail runs); near misses keep
-recordings; players who decline the dialog join unrecorded; non-vanilla brands are recorded as `tester-modded`.
+recordings; players who decline the dialog join unrecorded; non-vanilla brands are recorded as `tester-modded`; CI
+runs on GitHub-hosted Linux with Xvfb, manual only, tested locally with act before it ever runs on GitHub.

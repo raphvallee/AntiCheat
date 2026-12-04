@@ -26,6 +26,10 @@ public enum Evidence {
      */
     VELOCITY,
     /**
+     * Pushed at least {@code amount} blocks sideways, off the lane's center line (a piston, a blast).
+     */
+    SHOVE,
+    /**
      * The server teleported the player in the segment.
      */
     TELEPORT,

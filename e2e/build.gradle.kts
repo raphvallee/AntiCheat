@@ -15,8 +15,10 @@ val lineFidelity = tasks.register<Exec>("lineFidelity") {
     mustRunAfter(":stage:lineServer", ":agent:runLineClient")
     val root = layout.projectDirectory.dir("..").asFile
     workingDir = root
-    commandLine(root.resolve(if (windows) "gradlew.bat" else "gradlew").absolutePath, "lineFidelity",
-        "--console=plain")
+    // Through sh elsewhere: a checkout does not always keep gradlew's executable bit.
+    val wrapper = if (windows) listOf(root.resolve("gradlew.bat").absolutePath)
+    else listOf("sh", root.resolve("gradlew").absolutePath)
+    commandLine(wrapper + listOf("lineFidelity", "--console=plain"))
 }
 
 val lineNetwork = providers.gradleProperty("line.network")

@@ -5,6 +5,7 @@ import me.raph.anticheat.api.OutcomeEvent;
 import me.raph.anticheat.api.WitnessEvent;
 import me.raph.anticheat.line.Evidence;
 import me.raph.anticheat.line.Line;
+import me.raph.anticheat.line.LineLag;
 import me.raph.anticheat.line.Segment;
 import me.raph.anticheat.line.SegmentRun;
 import me.raph.anticheat.line.Segments;
@@ -18,12 +19,16 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
-import org.bukkit.entity.Boat;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.TNTPrimed;
+import org.bukkit.entity.Zombie;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -82,6 +87,35 @@ public final class LineMode implements Listener {
      */
     static final double DEFAULT_SCALE = 1.0;
     static final double DEFAULT_STEP_HEIGHT = 0.6;
+    /**
+     * The slime launcher fires once the player stands (or walks) on it, under this height above the lane: a player
+     * higher in a jump would not be touched by the slime coming up.
+     */
+    static final double LAUNCH_MAX_HEIGHT = 0.6;
+    /**
+     * How long the pistons stay powered (longer than the 2 ticks they take to extend).
+     */
+    static final long PISTON_PULSE_TICKS = 6L;
+    /**
+     * Where the TNT goes from the player: a little ahead, 2 blocks north, at waist height. The blast then pushes the
+     * player south more than up.
+     */
+    static final double TNT_AHEAD = 0.3;
+    static final double TNT_NORTH = 2.0;
+    static final double TNT_HEIGHT = 0.6;
+    /**
+     * Zombies of the gauntlet: they cannot walk, and hit for 1 (half a heart on easy).
+     */
+    static final double ZOMBIE_DAMAGE = 1.0;
+    /**
+     * A dispenser fires when the player will be level with it this many ticks later (at its speed over the last
+     * tick): the time an arrow or a wind charge takes to reach the lane's center row.
+     */
+    static final double DISPENSER_LEAD_TICKS = 2.0;
+    /**
+     * The nudge the stage gives a still minecart once the agent is in it, as a powered rail against a block would.
+     */
+    static final Vector MINECART_KICK = new Vector(0.1, 0.0, 0.0);
 
     private final JavaPlugin plugin;
     private final AntiCheatApi api;
@@ -90,7 +124,9 @@ public final class LineMode implements Listener {
     private final LineResults results;
     private final Logger logger;
     private final List<SegmentRun> runs = new ArrayList<>();
+    private final LineLag lag;
     private @Nullable World world;
+    private @Nullable LineBuilder builder;
     private @Nullable Player bot;
     private @Nullable Path trace;
     private int pass;
@@ -98,6 +134,8 @@ public final class LineMode implements Listener {
     private @Nullable SegmentRun run;
     private @Nullable Location pad;
     private boolean triggered;
+    private int dispensed;
+    private double lastX = Double.NaN;
     private boolean finished;
     private final long startedMillis = System.currentTimeMillis();
 
@@ -107,6 +145,7 @@ public final class LineMode implements Listener {
         this.settings = settings;
         this.logger = plugin.getSLF4JLogger();
         this.results = new LineResults(plugin.getDataFolder().toPath().resolve("line"), logger);
+        this.lag = new LineLag(settings.lag(), settings.lagSeed());
     }
 
     /**
@@ -116,12 +155,19 @@ public final class LineMode implements Listener {
         World created = Worlds.testWorld(plugin.getServer(), settings.world());
         world = created;
         long begin = System.nanoTime();
-        new LineBuilder(line, created).buildAll();
-        logger.info("Built the Line ({} segments, {} lanes, {} blocks long) in {} ms; waiting for {}, passes: {}",
+        LineBuilder lineBuilder = new LineBuilder(line, created);
+        builder = lineBuilder;
+        lineBuilder.buildAll();
+        logger.info("Built the Line ({} segments, {} lanes, {} blocks long) in {} ms; waiting for {}, passes: {},"
+                        + " server lag: {} (seed {})",
                 line.size(), Style.values().length, line.end(), (System.nanoTime() - begin) / 1_000_000L,
-                settings.bot(), settings.passes().stream().map(Style::id).toList());
+                settings.bot(), settings.passes().stream().map(Style::id).toList(), settings.lag().id(),
+                settings.lagSeed());
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
         plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, 1L);
+        if (settings.lag() != LineLag.Profile.NONE) {
+            plugin.getServer().getScheduler().runTaskTimer(plugin, this::lag, 1L, 1L);
+        }
     }
 
     private boolean isBot(Player player) {
@@ -209,6 +255,16 @@ public final class LineMode implements Listener {
         }
     }
 
+    /**
+     * Blasts (the TNT, wind charges) push but never break the Line.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onExplode(EntityExplodeEvent event) {
+        if (event.getEntity().getWorld().equals(world)) {
+            event.blockList().clear();
+        }
+    }
+
     @EventHandler
     public void onRespawn(PlayerRespawnEvent event) {
         if (isBot(event.getPlayer()) && pad != null) {
@@ -252,7 +308,9 @@ public final class LineMode implements Listener {
         }
         current.tick(location.getY(), player.isGliding(), player.isInsideVehicle(),
                 api.exemptions(player), api.takePredictionOffset(player));
+        current.lateral(Math.abs(location.getZ() - (Line.laneZ(style()) + 0.5)));
         trigger(player, location, current);
+        lastX = location.getX();
         Line.Where where = location.getWorld().equals(world) ? line.locate(location.getX(), location.getZ())
                 : null;
         if (where == null || where.style() != style() || location.getY() < LOWEST_Y) {
@@ -261,6 +319,28 @@ public final class LineMode implements Listener {
             next(SegmentRun.End.REACHED);
         } else if (now - current.startedMillis() > current.segment().timeoutSeconds() * 1000L) {
             next(SegmentRun.End.TIMEOUT);
+        }
+    }
+
+    /**
+     * Stalls the main thread when the lag profile says so, once the agent is on the Line and until the run is over.
+     */
+    private void lag() {
+        if (finished || bot == null || pad == null) {
+            return;
+        }
+        long millis = lag.tick();
+        if (millis <= 0L) {
+            return;
+        }
+        SegmentRun current = run;
+        if (current != null) {
+            current.stalled(millis);
+        }
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -280,7 +360,8 @@ public final class LineMode implements Listener {
         double dx = location.getX() - line.segmentStart(index);
         switch (current.segment().id()) {
             case "jump-pad" -> {
-                if (dx >= Segments.JUMP_PAD_AT && dx < Segments.JUMP_PAD_AT + 1.5) {
+                // No upper bound: after a server stall the player can be well past the pad by the next tick.
+                if (dx >= Segments.JUMP_PAD_AT) {
                     triggered = true;
                     player.setVelocity(JUMP_PAD);
                 }
@@ -299,8 +380,75 @@ public final class LineMode implements Listener {
                     player.setSaturation(0f);
                 }
             }
+            case "slime-launcher" -> {
+                if (dx >= Segments.LAUNCHER_FROM + 1.0 && dx < Segments.LAUNCHER_TO + 0.7
+                        && location.getY() - Line.GROUND_Y < LAUNCH_MAX_HEIGHT) {
+                    triggered = true;
+                    pulse(current.segment());
+                }
+            }
+            case "piston-shove" -> {
+                if (dx >= Segments.SHOVE_FROM) {
+                    triggered = true;
+                    pulse(current.segment());
+                }
+            }
+            case "arrows", "wind-charges" -> fire(location, current);
+            case "minecart" -> {
+                if (player.getVehicle() instanceof Minecart cart && cart.getVelocity().lengthSquared() < 1.0E-4) {
+                    triggered = true;
+                    cart.setVelocity(MINECART_KICK);
+                }
+            }
+            case "tnt" -> {
+                if (dx >= Segments.TNT_AT) {
+                    triggered = true;
+                    Location at = new Location(location.getWorld(), location.getX() + TNT_AHEAD,
+                            Line.GROUND_Y + TNT_HEIGHT, Line.laneZ(style()) + 0.5 - TNT_NORTH);
+                    location.getWorld().spawn(at, TNTPrimed.class, tnt -> tnt.setFuseTicks(1));
+                }
+            }
             default -> triggered = true;
         }
+    }
+
+    /**
+     * Fires each dispenser of the segment as the player comes level with it, until one has hit (the segment's
+     * evidence is there): one hit proves the push, more would only hurt.
+     */
+    private void fire(Location location, SegmentRun current) {
+        LineBuilder lineBuilder = builder;
+        boolean hit = current.segment().evidence() == Evidence.VELOCITY ? current.velocityReceived()
+                : current.lateral() >= current.segment().amount();
+        if (lineBuilder == null || hit) {
+            triggered = hit;
+            return;
+        }
+        int x0 = line.segmentStart(index);
+        double speed = Double.isNaN(lastX) ? 0.0 : Math.max(0.0, location.getX() - lastX);
+        double ahead = location.getX() + DISPENSER_LEAD_TICKS * speed;
+        for (int dx = Segments.DISPENSERS_FROM; dx <= Segments.DISPENSERS_TO; dx++) {
+            int bit = 1 << dx;
+            if ((dispensed & bit) == 0 && ahead >= x0 + dx + 0.5) {
+                dispensed |= bit;
+                lineBuilder.dispense(x0, Line.laneZ(style()), dx);
+            }
+        }
+    }
+
+    /**
+     * Powers the pistons of a segment for a moment.
+     */
+    private void pulse(Segment segment) {
+        LineBuilder lineBuilder = builder;
+        if (lineBuilder == null) {
+            return;
+        }
+        int x = line.segmentStart(index);
+        int z = Line.laneZ(style());
+        lineBuilder.power(segment, x, z, true);
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> lineBuilder.power(segment, x, z, false),
+                PISTON_PULSE_TICKS);
     }
 
     /**
@@ -320,7 +468,9 @@ public final class LineMode implements Listener {
                     + " no verdict of this run would mean anything");
             return;
         }
-        index++;
+        do {
+            index++;
+        } while (index < line.size() && !settings.plays(line.segment(index)));
         if (index >= line.size()) {
             index = 0;
             pass++;
@@ -356,6 +506,7 @@ public final class LineMode implements Listener {
         Style style = style();
         Segment segment = line.segment(index);
         cleanUp(player, lineWorld);
+        set(segment, lineWorld, line.segmentStart(index), Line.laneZ(style));
         double[] center = line.padCenter(index, style);
         Location location = new Location(lineWorld, center[0], center[1], center[2], segment.yaw(style),
                 segment.pitch());
@@ -363,6 +514,8 @@ public final class LineMode implements Listener {
         player.teleport(location);
         prepare(player, segment);
         triggered = false;
+        dispensed = 0;
+        lastX = Double.NaN;
         run = new SegmentRun(style, segment, System.currentTimeMillis());
         if (index == 0) {
             api.note(player, AntiCheatApi.NOTE_ZONE, "line/" + style.id());
@@ -371,7 +524,7 @@ public final class LineMode implements Listener {
     }
 
     /**
-     * Removes what the last segment left: boats on the lane, a vehicle under the player.
+     * Removes what the last segment left: boats, minecarts, zombies, arrows, a vehicle under the player.
      */
     private void cleanUp(Player player, World lineWorld) {
         if (player.isInsideVehicle()) {
@@ -379,9 +532,40 @@ public final class LineMode implements Listener {
         }
         BoundingBox all = new BoundingBox(0, Line.GROUND_Y - 30, -Line.LANE_SPACING, line.end(),
                 Line.GROUND_Y + 40, Style.values().length * Line.LANE_SPACING);
-        for (Entity entity : lineWorld.getNearbyEntities(all, entity -> entity instanceof Boat)) {
+        for (Entity entity : lineWorld.getNearbyEntities(all, entity -> !(entity instanceof Player))) {
             entity.remove();
         }
+    }
+
+    /**
+     * Sets up the segment about to be played: its mechanisms as built, its zombies.
+     */
+    private void set(Segment segment, World lineWorld, int x, int z) {
+        LineBuilder lineBuilder = builder;
+        if (lineBuilder != null) {
+            lineBuilder.reset(segment, x, z);
+        }
+        if (segment.id().equals("zombies")) {
+            for (double dx : Segments.ZOMBIES_NORTH) {
+                zombie(lineWorld, x + dx, z - 0.5);
+            }
+            for (double dx : Segments.ZOMBIES_SOUTH) {
+                zombie(lineWorld, x + dx, z + 1.5);
+            }
+        }
+    }
+
+    private static void zombie(World lineWorld, double x, double z) {
+        lineWorld.spawn(new Location(lineWorld, x, Line.GROUND_Y, z, Line.EAST + 180f, 0f), Zombie.class, zombie -> {
+            zombie.setAdult();
+            zombie.setShouldBurnInDay(false);
+            zombie.setPersistent(true);
+            zombie.setCanPickupItems(false);
+            zombie.getEquipment().clear();
+            base(zombie, Attribute.MOVEMENT_SPEED, 0.0);
+            base(zombie, Attribute.ATTACK_DAMAGE, ZOMBIE_DAMAGE);
+            base(zombie, Attribute.KNOCKBACK_RESISTANCE, 1.0);
+        });
     }
 
     /**
@@ -407,6 +591,8 @@ public final class LineMode implements Listener {
         switch (segment.id()) {
             case "powder-snow" -> inventory.setBoots(new ItemStack(Material.LEATHER_BOOTS));
             case "lava" -> effect(player, PotionEffectType.FIRE_RESISTANCE, 0);
+            case "tnt" -> effect(player, PotionEffectType.RESISTANCE, 4);
+            case "minecart" -> inventory.setItem(0, new ItemStack(Material.MINECART));
             case "speed-2" -> effect(player, PotionEffectType.SPEED, 1);
             case "jump-boost-2" -> effect(player, PotionEffectType.JUMP_BOOST, 1);
             case "slowness" -> effect(player, PotionEffectType.SLOWNESS, 0);
@@ -426,8 +612,8 @@ public final class LineMode implements Listener {
         player.addPotionEffect(new PotionEffect(type, PotionEffect.INFINITE_DURATION, amplifier, false, false));
     }
 
-    private static void base(Player player, Attribute attribute, double value) {
-        AttributeInstance instance = player.getAttribute(attribute);
+    private static void base(LivingEntity entity, Attribute attribute, double value) {
+        AttributeInstance instance = entity.getAttribute(attribute);
         if (instance != null && instance.getBaseValue() != value) {
             instance.setBaseValue(value);
         }
@@ -455,7 +641,7 @@ public final class LineMode implements Listener {
         finished = true;
         boolean grim = plugin.getServer().getPluginManager().getPlugin("GrimAC") != null;
         results.write(new LineResults.Run(startedMillis, System.currentTimeMillis(), aborted, settings.bot(),
-                settings.passes(), line.size(), trace, grim, runs));
+                settings.passes(), line.size(), trace, grim, lag, runs));
         Player player = bot;
         if (player != null && player.isOnline()) {
             player.kick(Component.text(aborted == null ? "line finished" : "line aborted: " + aborted));

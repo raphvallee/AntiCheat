@@ -118,6 +118,7 @@ tasks {
     // The Line's server (section 4.4): a Paper server in e2e/stage/run/line with AntiCheat and the stage in line
     // mode, on 127.0.0.1:25567, offline mode for the agent. The worlds and both plugin configs are reset at every
     // start; traces and results stay. ./gradlew -p e2e :stage:lineServer [-PwithGrim] [-Pline.passes=sprint-jump]
+    // [-Pline.lag=spikes]
     register<RunServer>("lineServer") {
         group = "line"
         description = "Runs the Line server until the run is over"
@@ -159,10 +160,17 @@ tasks {
                 modrinth("grimac", libs.versions.grimac.get())
             }
         }
+        // -Pline.passes=sprint,walk, -Pline.only=arrows,tnt, -Pline.lag=spikes|low-tps|freezes, -Pline.lag.seed=7
         val passes = providers.gradleProperty("line.passes").orElse("")
+        val only = providers.gradleProperty("line.only").orElse("")
+        val lag = providers.gradleProperty("line.lag").orElse("")
+        val lagSeed = providers.gradleProperty("line.lag.seed").orElse("")
         jvmArgumentProviders.add(CommandLineArgumentProvider {
-            val list = passes.get()
-            listOf("-Dstage.mode=line") + (if (list.isBlank()) emptyList() else listOf("-Dline.passes=$list"))
+            val properties = mapOf(
+                "line.passes" to passes.get(), "line.only" to only.get(),
+                "line.lag" to lag.get(), "line.lag.seed" to lagSeed.get()
+            )
+            listOf("-Dstage.mode=line") + properties.filterValues { it.isNotBlank() }.map { (key, value) -> "-D$key=$value" }
         })
         jvmArgs("-Xms2G", "-Xmx2G", "-Dcom.mojang.eula.agree=true")
     }

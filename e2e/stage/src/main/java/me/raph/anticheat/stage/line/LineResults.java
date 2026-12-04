@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import me.raph.anticheat.line.LineLag;
 import me.raph.anticheat.line.SegmentRun;
 import me.raph.anticheat.line.Style;
 import me.raph.anticheat.line.Verdict;
@@ -42,9 +43,10 @@ final class LineResults {
      * @param aborted why the run stopped early, {@code null} when it went through every pass
      * @param trace   where the agent's trace is kept, {@code null} when it was not recorded
      * @param grim    whether Grim was on the server (its offset is then a validity oracle)
+     * @param lag     the server lag the stage injected, with its seed and what it did
      */
     record Run(long startedMillis, long endedMillis, @Nullable String aborted, String bot, List<Style> passes,
-               int segments, @Nullable Path trace, boolean grim, List<SegmentRun> runs) {
+               int segments, @Nullable Path trace, boolean grim, LineLag lag, List<SegmentRun> runs) {
     }
 
     private final Path folder;
@@ -94,6 +96,12 @@ final class LineResults {
         root.addProperty("segmentsPerPass", run.segments());
         root.addProperty("trace", run.trace() == null ? null : run.trace().toAbsolutePath().toString());
         root.addProperty("grim", run.grim());
+        JsonObject lag = new JsonObject();
+        lag.addProperty("profile", run.lag().profile().id());
+        lag.addProperty("seed", run.lag().seed());
+        lag.addProperty("stalls", run.lag().stalls());
+        lag.addProperty("stalledMillis", run.lag().stalledMillis());
+        root.add("lag", lag);
         JsonObject summary = new JsonObject();
         counts(run.runs()).forEach((verdict, count) -> summary.addProperty(verdict.name(), count));
         root.add("summary", summary);
@@ -122,6 +130,9 @@ final class LineResults {
         object.addProperty("startY", finite(run.startY()));
         object.addProperty("minY", finite(run.minY()));
         object.addProperty("maxY", finite(run.maxY()));
+        object.addProperty("lateral", run.lateral());
+        object.addProperty("stalls", run.stalls());
+        object.addProperty("stalledMillis", run.stalledMillis());
         object.addProperty("velocity", run.velocityReceived());
         object.addProperty("teleported", run.wasTeleported());
         object.addProperty("glided", run.glided());
@@ -160,6 +171,11 @@ final class LineResults {
         out.append("The Line, ").append(Instant.ofEpochMilli(run.startedMillis())).append(", ")
            .append((run.endedMillis() - run.startedMillis()) / 1000L).append(" s, agent ").append(run.bot())
            .append(run.grim() ? ", with Grim" : ", without Grim").append('\n');
+        if (run.lag().profile() != LineLag.Profile.NONE) {
+            out.append("Server lag: ").append(run.lag().profile().id()).append(" (seed ").append(run.lag().seed())
+               .append("), ").append(run.lag().stalls()).append(" stalls, ").append(run.lag().stalledMillis())
+               .append(" ms in all").append('\n');
+        }
         if (run.aborted() != null) {
             out.append("ABORTED: ").append(run.aborted()).append('\n');
         }
@@ -170,8 +186,9 @@ final class LineResults {
         out.append('\n');
         for (SegmentRun segment : run.runs()) {
             if (segment.verdict() != Verdict.PASS) {
-                out.append(String.format(Locale.ROOT, "%-7s %-14s %-14s %s%n", segment.verdict(),
-                        segment.style().id(), segment.segment().id(), String.join("; ", segment.reasons())));
+                String lagged = segment.stalledMillis() > 0 ? " (server stalled " + segment.stalledMillis() + " ms)" : "";
+                out.append(String.format(Locale.ROOT, "%-7s %-14s %-16s %s%s%n", segment.verdict(),
+                        segment.style().id(), segment.segment().id(), String.join("; ", segment.reasons()), lagged));
             }
         }
         out.append('\n');
@@ -184,14 +201,14 @@ final class LineResults {
         for (Style style : run.passes()) {
             header.add(String.format(Locale.ROOT, "%-3s", initials(style)));
         }
-        out.append(String.format(Locale.ROOT, "%-14s %s%n", "", String.join(" ", header)));
+        out.append(String.format(Locale.ROOT, "%-16s %s%n", "", String.join(" ", header)));
         grid.forEach((id, verdicts) -> {
             List<String> cells = new ArrayList<>();
             for (Style style : run.passes()) {
                 Verdict verdict = verdicts.get(style);
                 cells.add(String.format(Locale.ROOT, "%-3s", verdict == null ? "." : verdict.name().substring(0, 1)));
             }
-            out.append(String.format(Locale.ROOT, "%-14s %s%n", id, String.join(" ", cells)));
+            out.append(String.format(Locale.ROOT, "%-16s %s%n", id, String.join(" ", cells)));
         });
         out.append("(P pass, W warn, I invalid, F fail; columns: ");
         List<String> legend = new ArrayList<>();

@@ -31,6 +31,21 @@ class SegmentRunTest {
     }
 
     @Test
+    void aShoveIsProvenBySidewaysDistance() {
+        SegmentRun pushedLittle = reached("piston-shove", 64.0, 64.0);
+        pushedLittle.lateral(0.3);
+        assertEquals(Verdict.INVALID, pushedLittle.judge());
+        assertTrue(pushedLittle.reasons().getFirst().startsWith("not shoved"));
+
+        SegmentRun shoved = reached("piston-shove", 64.0, 64.0);
+        shoved.lateral(0.2);
+        shoved.lateral(0.8);
+        shoved.lateral(0.1);
+        assertEquals(Verdict.PASS, shoved.judge());
+        assertEquals(0.8, shoved.lateral());
+    }
+
+    @Test
     void aFlagFailsEvenWhenTheSegmentDidNotComplete() {
         SegmentRun run = new SegmentRun(Style.WALK, segment("stone"), 0L);
         run.started(10L, 64.0);

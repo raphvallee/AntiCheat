@@ -21,7 +21,13 @@ line:
   bot: LineBot1
   # One pass per input style, in order. The system property line.passes (comma separated) overrides it.
   passes: [walk, sprint, sprint-jump, sneak, jump-spam, diagonal, auto-jump, toggle-sprint]
+  # Segment ids to play, every one when empty (the canary always plays). The system property line.only overrides it.
+  only: []
   # The run is aborted if the agent has not joined within this.
   join-timeout-seconds: 600
+  # Server lag the stage injects by stalling the main thread: none, spikes (250-750 ms every 4-8 s), low-tps (60 ms
+  # ticks, about 16 TPS) or freezes (2-3 s every 20-40 s). The system properties line.lag and line.lag.seed override.
+  lag: none
+  lag-seed: 1
   # Stop the server when the run is over.
   shutdown: true

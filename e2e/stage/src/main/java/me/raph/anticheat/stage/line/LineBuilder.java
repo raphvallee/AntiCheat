@@ -7,6 +7,8 @@ import me.raph.anticheat.line.Style;
 import me.raph.anticheat.stage.Build;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.Dispenser;
+import org.bukkit.inventory.ItemStack;
 
 /**
  * Builds the Line (section 4.4) from its layout: one lane per style, each a row of pads and segments east from
@@ -182,6 +184,47 @@ final class LineBuilder {
             // A one block rise the player steps up without jumping.
             case "step-height" -> rows(x, z, 5, 8, FEET_Y, Material.STONE);
             case "boat" -> rows(x, z, 0, last, FLOOR_Y, Material.BLUE_ICE);
+            case "berry-bush" -> {
+                rows(x, z, 3, 4, FLOOR_Y, Material.GRASS_BLOCK);
+                rows(x, z, 3, 4, FEET_Y, "sweet_berry_bush[age=1]");
+            }
+            case "vines" -> {
+                // Like the ladder: a 4 block wall with vines on its west face, then half steps down.
+                for (int y = 0; y < 4; y++) {
+                    rows(x, z, 2, 2, FEET_Y + y, "vine[east=true]");
+                    rows(x, z, 3, 6, FEET_Y + y, Material.STONE);
+                }
+                descend(x, z, 7, 4);
+            }
+            case "bubble-column" -> {
+                pool(x, z, 2, 9, "bubble_column[drag=false]");
+                rows(x, z, 2, 9, FLOOR_Y - 5, Material.SOUL_SAND);
+                walls(x, z, 2, 9, FEET_Y + 2);
+                rows(x, z, 2, 9, FEET_Y + 3, WALL);
+            }
+            case "current-with", "current-against" -> {
+                // Levels 0 (a source) to 7: the water flows from the source down the levels.
+                boolean with = segment.id().equals("current-with");
+                for (int level = 0; level <= 7; level++) {
+                    int dx = with ? 2 + level : 9 - level;
+                    rows(x, z, dx, dx, FEET_Y, "water[level=" + level + "]");
+                }
+            }
+            case "slime-launcher" -> launcher(x, z);
+            case "piston-shove" -> shove(x, z);
+            case "arrows" -> dispensers(x, z, Material.ARROW);
+            case "wind-charges" -> {
+                dispensers(x, z, Material.WIND_CHARGE);
+                chamber(x, z, last);
+            }
+            case "tnt" -> chamber(x, z, last);
+            case "minecart" -> {
+                rows(x, z, 0, Segments.POWERED_TO, FLOOR_Y, Material.REDSTONE_BLOCK);
+                rows(x, z, 0, Segments.POWERED_TO, FEET_Y, "powered_rail[powered=true,shape=east_west]");
+                rows(x, z, Segments.POWERED_TO + 1, Segments.POWERED_TO + 1, FEET_Y, "rail[shape=east_west]");
+                rows(x, z, Segments.POWERED_TO + 2, Segments.RAILS_TO, FEET_Y,
+                        "powered_rail[powered=false,shape=east_west]");
+            }
             default -> {
                 // canary, stone, drop-3, speed-2, jump-boost-2, slowness, elytra: the plain floor.
             }
@@ -210,12 +253,125 @@ final class LineBuilder {
      * A pool five blocks deep, walled under the lane, its surface at the lane level.
      */
     private void pool(int x, int z, int from, int to, Material fluid) {
+        pool(x, z, from, to, fluid.createBlockData().getAsString());
+    }
+
+    private void pool(int x, int z, int from, int to, String fluid) {
         int bottom = FLOOR_Y - 4;
         build.fill(x + from, bottom, z - Line.HALF_WIDTH - 1, x + to, FLOOR_Y, z - Line.HALF_WIDTH - 1, WALL);
         build.fill(x + from, bottom, z + Line.HALF_WIDTH + 1, x + to, FLOOR_Y, z + Line.HALF_WIDTH + 1, WALL);
         rows(x, z, from, to, bottom - 1, Material.STONE);
         for (int y = bottom; y <= FEET_Y; y++) {
             rows(x, z, from, to, y, fluid);
+        }
+    }
+
+    /**
+     * Raises both lane walls up to {@code top} over rows {@code from} to {@code to}.
+     */
+    private void walls(int x, int z, int from, int to, int top) {
+        build.fill(x + from, FEET_Y, z - Line.HALF_WIDTH - 1, x + to, top, z - Line.HALF_WIDTH - 1, WALL);
+        build.fill(x + from, FEET_Y, z + Line.HALF_WIDTH + 1, x + to, top, z + Line.HALF_WIDTH + 1, WALL);
+    }
+
+    /**
+     * Walls four blocks high and a glass roof over the segment: a blast does not throw the player off the lane.
+     */
+    private void chamber(int x, int z, int last) {
+        walls(x, z, 0, last, FEET_Y + 4);
+        rows(x, z, 0, last, FEET_Y + 5, WALL);
+    }
+
+    // ------------------------------------------------------------------ mechanisms the stage fires
+
+    /**
+     * The slime launcher, retracted and unpowered: a row of slime blocks in the lane's center row (where the player
+     * walks), obsidian around it, one sticky piston under its middle. Slime blocks stick to each other, so the piston
+     * moves the whole row; obsidian cannot move, so it is not dragged along, and the row stays under the 12 blocks a
+     * piston can push.
+     */
+    private void launcher(int x, int z) {
+        int middle = (Segments.LAUNCHER_FROM + Segments.LAUNCHER_TO) / 2;
+        rows(x, z, Segments.LAUNCHER_FROM, Segments.LAUNCHER_TO, FEET_Y, Material.AIR);
+        rows(x, z, Segments.LAUNCHER_FROM - 1, Segments.LAUNCHER_TO + 1, FLOOR_Y, Material.OBSIDIAN);
+        build.fill(x + Segments.LAUNCHER_FROM, FLOOR_Y, z, x + Segments.LAUNCHER_TO, FLOOR_Y, z, Material.SLIME_BLOCK);
+        rows(x, z, Segments.LAUNCHER_FROM, Segments.LAUNCHER_TO, FLOOR_Y - 1, Material.AIR);
+        build.set(x + middle, FLOOR_Y - 1, z, "sticky_piston[facing=up,extended=false]");
+        build.set(x + middle, FLOOR_Y - 2, z, Material.AIR);
+    }
+
+    /**
+     * Pistons in the north wall (two high), each with two blocks in front of it in the lane, retracted, unpowered.
+     * Extended, the blocks reach the lane's center row.
+     */
+    private void shove(int x, int z) {
+        int wall = z - Line.HALF_WIDTH - 1;
+        for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+            build.fill(x + Segments.SHOVE_FROM, y, wall - 1, x + Segments.SHOVE_TO, y, wall - 1, Material.AIR);
+            build.fill(x + Segments.SHOVE_FROM, y, wall, x + Segments.SHOVE_TO, y, wall,
+                    "piston[facing=south,extended=false]");
+            build.fill(x + Segments.SHOVE_FROM, y, wall + 1, x + Segments.SHOVE_TO, y, wall + 2, Material.STONE);
+            build.fill(x + Segments.SHOVE_FROM, y, wall + 3, x + Segments.SHOVE_TO, y, wall + 3, Material.AIR);
+        }
+    }
+
+    /**
+     * Dispensers in the north wall at chest height, facing south, full of {@code ammo}.
+     */
+    private void dispensers(int x, int z, Material ammo) {
+        int wall = z - Line.HALF_WIDTH - 1;
+        for (int dx = Segments.DISPENSERS_FROM; dx <= Segments.DISPENSERS_TO; dx++) {
+            build.set(x + dx, FEET_Y + 1, wall, "dispenser[facing=south]");
+            if (build.block(x + dx, FEET_Y + 1, wall).getState() instanceof Dispenser dispenser) {
+                dispenser.getInventory().clear();
+                dispenser.getInventory().addItem(new ItemStack(ammo, 16));
+            }
+        }
+    }
+
+    /**
+     * Puts the mechanisms of a segment back as built (pushed blocks, extended pistons, empty dispensers): a style can
+     * come back in a later pass.
+     */
+    void reset(Segment segment, int x, int z) {
+        switch (segment.id()) {
+            case "slime-launcher" -> launcher(x, z);
+            case "piston-shove" -> shove(x, z);
+            case "arrows" -> dispensers(x, z, Material.ARROW);
+            case "wind-charges" -> dispensers(x, z, Material.WIND_CHARGE);
+            default -> {
+            }
+        }
+    }
+
+    /**
+     * Powers (or unpowers) the pistons of a segment with redstone blocks behind them, with block updates: the pistons
+     * move as in a redstone build.
+     */
+    void power(Segment segment, int x, int z, boolean on) {
+        Material power = on ? Material.REDSTONE_BLOCK : Material.AIR;
+        switch (segment.id()) {
+            case "slime-launcher" -> build.updated(x + (Segments.LAUNCHER_FROM + Segments.LAUNCHER_TO) / 2, FLOOR_Y - 2,
+                    z, power);
+            case "piston-shove" -> {
+                int behind = z - Line.HALF_WIDTH - 2;
+                for (int dx = Segments.SHOVE_FROM; dx <= Segments.SHOVE_TO; dx++) {
+                    for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+                        build.updated(x + dx, y, behind, power);
+                    }
+                }
+            }
+            default -> throw new IllegalArgumentException("no pistons in " + segment.id());
+        }
+    }
+
+    /**
+     * Fires the dispenser at {@code dx} of a segment once.
+     */
+    void dispense(int x, int z, int dx) {
+        int wall = z - Line.HALF_WIDTH - 1;
+        if (build.block(x + dx, FEET_Y + 1, wall).getState() instanceof Dispenser dispenser) {
+            dispenser.dispense();
         }
     }
 }
