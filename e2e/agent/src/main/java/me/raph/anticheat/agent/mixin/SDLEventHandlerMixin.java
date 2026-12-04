@@ -23,20 +23,22 @@ abstract class SDLEventHandlerMixin {
 
     @Inject(method = "handleKeyEvent", at = @At("HEAD"), cancellable = true)
     private void lineAgent$key(SDL_Event event, CallbackInfo ci) {
-        if (!WatchMode.active()) {
+        SDL_KeyboardEvent key = event.key();
+        boolean down = event.type() != KEY_UP && !key.repeat();
+        if (!WatchMode.active() && !down) {
             return;
         }
-        SDL_KeyboardEvent key = event.key();
         boolean pass;
-        if (event.type() == KEY_UP) {
+        if (down) {
+            // Watched in and out of watch mode: the same sequence turns it on and off.
+            pass = WatchMode.keyDown(key.scancode(), key.key());
+        } else if (event.type() == KEY_UP) {
             pass = WatchMode.isFullscreenKey(key.scancode());
-        } else if (key.repeat()) {
+        } else {
             pass = WatchMode.isFullscreenKey(key.scancode());
             if (!pass) {
                 WatchMode.touched();
             }
-        } else {
-            pass = WatchMode.keyDown(key.scancode(), key.key());
         }
         if (!pass) {
             ci.cancel();

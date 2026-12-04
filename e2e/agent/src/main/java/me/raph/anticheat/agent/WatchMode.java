@@ -19,8 +19,8 @@ import java.util.Arrays;
  * it (see {@code SDLEventHandlerMixin}), except the fullscreen key. Any such input while the window is focused shows
  * a notice that fades in, then fades out 3 seconds after the last input.
  *
- * <p>On by default; {@code -Dline.watch=false} starts without it. The only way out is typing space, space,
- * {@code control}, space, space. All state is touched on the render thread only.
+ * <p>On by default; {@code -Dline.watch=false} starts without it. Typing space, space, {@code control}, space, space
+ * toggles it, and is the only way out. All state is touched on the render thread only.
  */
 public final class WatchMode {
 
@@ -30,12 +30,12 @@ public final class WatchMode {
     private static final long HOLD_MILLIS = 3_000L;
     private static final long FADE_OUT_MILLIS = 500L;
     /**
-     * SDL keycodes (layout aware: letters are their lowercase character) of the exit sequence.
+     * SDL keycodes (layout aware: letters are their lowercase character) of the sequence that toggles watch mode.
      */
-    private static final int[] EXIT = "  control  ".chars().toArray();
+    private static final int[] TOGGLE ="  control  ".chars().toArray();
 
     private static boolean active = Boolean.parseBoolean(System.getProperty("line.watch", "true"));
-    private static final int[] typed = new int[EXIT.length];
+    private static final int[] typed = new int[TOGGLE.length];
     private static long shownAt;
     private static long lastInput = Long.MIN_VALUE / 2;
 
@@ -55,25 +55,36 @@ public final class WatchMode {
     }
 
     /**
-     * A key went down (not a repeat) while watch mode is on. Returns whether the game may still see it: only the
-     * fullscreen key, so the window can go full screen while watching.
+     * A key went down (not a repeat), in or out of watch mode. Returns whether the game may still see it: in watch
+     * mode, only the fullscreen key, so the window can go full screen while watching.
      */
     public static boolean keyDown(int scancode, int keycode) {
         System.arraycopy(typed, 1, typed, 0, typed.length - 1);
         typed[typed.length - 1] = keycode;
-        if (Arrays.equals(typed, EXIT)) {
-            active = false;
-            Arrays.fill(typed, 0);
-            lastInput = Long.MIN_VALUE / 2;
-            LOGGER.info("Watch mode off: keyboard and mouse control the game");
+        if (Arrays.equals(typed, TOGGLE)) {
+            toggle();
             // The last space of the sequence is not a jump.
             return false;
         }
-        if (isFullscreenKey(scancode)) {
+        if (!active || isFullscreenKey(scancode)) {
             return true;
         }
         touched();
         return false;
+    }
+
+    private static void toggle() {
+        active = !active;
+        Arrays.fill(typed, 0);
+        lastInput = Long.MIN_VALUE / 2;
+        if (active) {
+            // Typing the sequence in game opens the chat (t) and fills it: close it, or the agent stays paused
+            // behind a screen nobody can close.
+            Minecraft.getInstance().gui.setScreen(null);
+            LOGGER.info("Watch mode on: keyboard and mouse ignored until space space control space space");
+        } else {
+            LOGGER.info("Watch mode off: keyboard and mouse control the game");
+        }
     }
 
     /**
