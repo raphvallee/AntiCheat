@@ -1,6 +1,7 @@
 # False positive testing: the combined plan
 
-Status: phase 0 (spikes) and phase 1 (Flight Recorder, session mode) are built; the rest is a plan. Branch:
+Status: phase 0 (spikes), phase 1 (Flight Recorder, session mode) and phase 3 (Replay Lab) are built; the rest is a
+plan. Branch:
 `feat/player-action-test-suite`.
 
 This document decides how the three ideas from the review (a recorded play map, an automated straight-line course,
@@ -212,7 +213,7 @@ Traces hold everything a player sent. Defaults:
 - Op only: `anticheat.record`, `anticheat.vouch` (default op).
 - Stored locally only: `plugins/AntiCheat/traces/inbox/`, with a total size cap and a maximum age. Nothing is ever
   uploaded.
-- Export pseudonymises UUID and name (`traceExport --anonymize`).
+- Promotion into the corpus pseudonymises every UUID and the name (`corpusPromote`, 3.4).
 - Memory: per-player and global caps on rolling buffers, compressed segments; when a cap is hit, the oldest
   segment is dropped with a console warning. Phase 1 measures real sizes before any default other than "off" ships.
 
@@ -294,44 +295,69 @@ ProtocolLib, so its compatibility with Paper 26.3 must be tested first.
 
 ### 3.1 The replay harness
 
-`ReplayHarness` builds a `PlayerData` with the recorded `Clock` and `ServerView`, then walks the trace: each
-`DrainStart` drains the recorded inputs through the same dispatch code, each `ServerTick` runs the same tick code,
-each `Context` entry is applied where it was recorded. Checks run unchanged. Output: every flag, setback, check
-failure, plus per-tick buffers and exemptions for reports.
+`ReplayHarness` (test sources, `replay/`) builds the same `PlayerData`, dispatcher, listeners and checks as live,
+around a `ReplayServerView`, then walks the trace: the `JOIN` step creates the data and runs `PlayerData.join`, each
+`DRAIN` step feeds the recorded inputs to `PacketInputDispatcher.process` and ends with `finishDrain` (marked by the
+recorded `IN_VEHICLE` answer), each `TICK` step runs `serverTick`, events are applied where they were recorded (a
+config reload parses the recorded YAML first). The view serves the clock of the current step and every answer from
+the trace; the live supplier never runs. Events and outcomes recorded while the server computed an answer (a
+setback teleport exempting the player) are applied or collected before the answer is returned. The replayed player
+answers only its UUID and name: any other Bukkit read stops the replay as `UNREPLAYABLE`, since its live value was
+never recorded. Checks run unchanged. Output (`ReplayResult`): every outcome, next to the recorded ones.
+
+Two modes:
+
+- **Strict**: the pipeline must ask exactly what was recorded, in order, or the replay stops as `DESYNC`. For a
+  trace recorded by the same build.
+- **Lenient**: for traces recorded by another build, which may read the server differently (a new check asks a new
+  attribute, two reads swap). An answer is matched by question and argument among the answers recorded for the
+  same input; a question with none gets the last answer to it, or a neutral value; answers never asked are skipped.
+  Each case is counted (`reordered`, `filled`, `unused`) and shown with the result, so an approximate replay is
+  never mistaken for an exact one. Without this, every change to what the pipeline reads would break the corpus.
 
 ### 3.2 Fidelity rule
 
 Replaying a trace with the plugin build that recorded it must reproduce the live outcome exactly: same flags, same
-VL, same setbacks (the outcome is in the trace's `Mark` entries). A difference means the harness misses an input,
-and the replay result cannot be trusted.
+VL, same setbacks, same near misses and suppressed flags, in the same order. Kicks are left out: they come from
+timers outside the replayed code. A difference means the harness misses an input, and the replay result cannot be
+trusted.
 
-This is checked continuously: every run of The Line replays its own fresh traces with the same jar and compares.
+Checked by `FidelityTest` on every build: `ScriptedSession` drives the real pipeline with scripted packets and a
+server that answers from a script, records it like live, then replays it strictly and compares. The Line will
+also replay its own fresh traces with the same jar (phase 4).
 
 ### 3.3 Uses
 
-- **Corpus regression** (`VanillaCorpusTest`, JUnit, part of `./gradlew test`): every promoted trace (each one a
-  past false positive) must replay with zero flags, no check failure and no near miss above 75 percent of a check's
-  buffer once its fix is in. False positives not fixed yet are quarantined with an issue link and an expiry date.
-- **Report**: `./gradlew replay --args="<trace> [--check SpeedA]"` writes an HTML timeline: position, speed, ground
-  state, exemption bands, buffer per check, transactions and ping, zone and segment marks, every flag with the 2 s
-  of packets before it. This answers "what packets triggered it".
-- **A/B comparison**: `./gradlew replayCompare --args="--before <jar or commit> --after <working tree>"` replays the
-  whole corpus with both and prints false positives per check and per trace for each. Clean play is not archived
-  (2.9), so a new check is also run on fresh data before it ships: a Line run and a short test map session.
-- **Canaries**: the corpus keeps a few traces that must flag (a recorded protocol bot cheating), so a replay that
-  silently stopped flagging fails the build.
+- **Corpus regression** (`VanillaCorpusTest`, part of `./gradlew test`): every promoted trace (each one a past
+  false positive) must replay, leniently, with no flag, no setback, no check failure and no near miss. False
+  positives not fixed yet are quarantined with an issue link and an expiry date: skipped until then, failed after,
+  and failed as well once they replay clean, so the quarantine gets lifted.
+- **Replay one trace**: `./gradlew replay --args="<trace> [--check SpeedA] [--lenient]"` prints the triggers per
+  check, live and replayed, whether the outcome is the same, and writes `<trace>.replay.html`: the `traceReport`
+  page plus the replay verdict. Strict first; a trace from another build that desyncs is replayed again leniently.
+- **A/B comparison**: `./gradlew replayCompare --args="[traces or folders] [--save file] [--against file]"`
+  replays the corpus (by default) and prints, per trace and per check, the triggers live and now. To compare two
+  builds, run it on the first with `--save`, then on the second with `--against`. Replaying with an arbitrary old
+  jar in the same process is not supported: builds before the `ServerView` seam cannot replay at all.
+- **Canaries**: traces labelled `canary` must flag, so a replay that silently stopped flagging fails the build.
 
 ### 3.4 Corpus
 
+- `src/test/resources/corpus/<label>/<name>.actrace`, with an optional `<name>.expect.json` holding a quarantine
+  (`issue`, `until`, `reason`).
 - Labels, in order of trust: `verified-vanilla` (Proving Ground with a vanilla client, The Line), `tester-modded`
-  (Proving Ground with a modded client), `staff-vouched`, `reported-fp`, `suspect` (never used as legit).
+  (Proving Ground with a modded client), `staff-vouched`, `reported-fp`, plus `canary`. `suspect` traces are never
+  promoted.
 - Only flagged recordings exist, so every new trace is either a false positive or a cheater (or a bot artifact);
   the review decides which.
 - New traces land in the server's inbox. A developer looks at the replay report, then promotes them:
-  `./gradlew corpusPromote --args="<trace> verified-vanilla"` copies them into `src/test/resources/corpus/`.
+  `./gradlew corpusPromote --args="<trace> verified-vanilla [--quarantine <issue> --until <yyyy-mm-dd>]"`. It
+  replays the trace first: a legit trace that still triggers needs a quarantine, a canary must flag. It is
+  **pseudonymised** on the way in (every UUID mapped to a stable stand-in per trace, the name replaced, the name
+  dropped from the file name), since the corpus is committed; `--keep-identity` skips that.
 - Git LFS for the corpus once it grows past a few megabytes (decision in section 10).
 - When Minecraft's protocol changes, traces keep their protocol version. The Line re-records its part
-  automatically; human traces are decoded with PacketEvents' support for the old version where possible, otherwise
+  automatically; human traces replay as long as the decoded records still mean the same thing, otherwise they are
   retired.
 
 ## 4. Module 3: Proving Ground
@@ -528,7 +554,7 @@ Ordered so the Proving Ground is playable early, and every recording made from t
 | 0. Spikes | raw packet decoding offline with PacketEvents (2.5); trace size and memory for walking, flying and chunk-heavy play; the agent pressing keys and clicks in a 26.3 client, unfocused | each open point has an answer written down | S |
 | 1. Recorder, session mode (built) | `ServerView` and clock seams (2.6), trace format v1, hooks (2.2), session mode with the consent dialog and bot allowlist, keep-only-on-flag with temporary files, trimming, crash recovery and `sessions.log` (2.9, 2.10), `/ac sessions`, `/ac traces`, redaction, `traceDump`, `traceReport` (no replay yet) | a session with a flag gives a trace and a page with every flag and the packets before it; a clean session leaves only its summary line | M |
 | 2. Proving Ground v1 | stage plugin, map generator, first zones (surfaces, parkour, ice, water, drops, launch pad, arena dummies, build yard), checklists, bookmarks, `/pg summary` | you can play a full session on the test map and get a false positive report | M |
-| 3. Replay Lab | replay `ServerView` serving recorded answers, `ReplayHarness`, fidelity test, `VanillaCorpusTest`, `replay`, `replayCompare`, corpus promotion, canary traces | traces from phase 2 replay with the exact live outcome; `./gradlew test` runs the corpus | M |
+| 3. Replay Lab (built) | replay `ServerView` serving recorded answers, strict and lenient, `ReplayHarness`, fidelity test, `VanillaCorpusTest`, `replay`, `replayCompare`, corpus promotion, canary traces | traces from phase 2 replay with the exact live outcome; `./gradlew test` runs the corpus | M |
 | 4. The Line | agent, Line layout with the first 30 segments, passes, stage sequencer, launcher, verdicts, Grim and vanilla validity oracles, self-replay fidelity check | `./gradlew -p e2e line` runs unattended and writes verdicts | M |
 | 5. Vouch | rolling buffers, keyframes, watch, vouch, GUI buttons, `[FP]` alert button, auto-punish saves, caps, retention, trust labels and automatic rejection | a vouch over a window with a flag produces a trace that replays (after warm-up) with the live outcome; a vouch over a clean window saves nothing | L |
 | 6. Conditions and CI | proxy profiles, client FPS and freezes, server lag, matrix, all Line segments and remaining zones; CI: corpus on every pull request, Line smoke on relevant ones, Line matrix nightly | the nightly matrix runs and posts its report | M |

@@ -127,6 +127,26 @@ tasks {
         classpath = sourceSets["test"].runtimeClasspath
         mainClass = "me.raph.anticheat.replay.TraceReport"
     }
+    // Replay Lab: ./gradlew replay --args="<trace> [--check SpeedA]", replayCompare [--save|--against file],
+    // corpusPromote --args="<trace> <label> [--quarantine <issue> --until <date>]".
+    register<JavaExec>("replay") {
+        group = "anticheat"
+        description = "Replays a trace with this build and compares with the live outcome"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.Replay"
+    }
+    register<JavaExec>("replayCompare") {
+        group = "anticheat"
+        description = "Replays the corpus (or given traces) and compares triggers per check"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.ReplayCompare"
+    }
+    register<JavaExec>("corpusPromote") {
+        group = "anticheat"
+        description = "Copies a kept trace into the regression corpus, pseudonymised"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.CorpusPromote"
+    }
 
     runServer {
         minecraftVersion(libs.versions.minecraft.get())
