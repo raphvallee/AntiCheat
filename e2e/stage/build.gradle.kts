@@ -118,7 +118,7 @@ tasks {
     // The Line's server (section 4.4): a Paper server in e2e/stage/run/line with AntiCheat and the stage in line
     // mode, on 127.0.0.1:25567, offline mode for the agent. The worlds and both plugin configs are reset at every
     // start; traces and results stay. ./gradlew -p e2e :stage:lineServer [-PwithGrim] [-Pline.passes=sprint-jump]
-    // [-Pline.lag=spikes]
+    // [-Pline.lag=spikes] [-Pline.jfr]
     register<RunServer>("lineServer") {
         group = "line"
         description = "Runs the Line server until the run is over"
@@ -134,6 +134,8 @@ tasks {
             }
             directory.resolve("plugins/AntiCheat/config.yml").delete()
             directory.resolve("plugins/AntiCheatStage/config.yml").delete()
+            // A recording of an earlier run must not pass for this one's.
+            directory.resolve("line.jfr").delete()
             directory.resolve("server.properties").writeText(
                 """
                 motd=AntiCheat Line
@@ -165,12 +167,22 @@ tasks {
         val only = providers.gradleProperty("line.only").orElse("")
         val lag = providers.gradleProperty("line.lag").orElse("")
         val lagSeed = providers.gradleProperty("line.lag.seed").orElse("")
+        // -Pline.jfr: a Java Flight Recording of the whole server (sampled hot methods, allocations, GC, locks) in
+        // run/line/line.jfr, to look into what the AntiCheat performance section of report.txt points at. Open it
+        // with JDK Mission Control or `jfr print --events jdk.ExecutionSample run/line/line.jfr`.
+        val jfr = providers.gradleProperty("line.jfr").map { it != "false" }.orElse(false)
         jvmArgumentProviders.add(CommandLineArgumentProvider {
             val properties = mapOf(
                 "line.passes" to passes.get(), "line.only" to only.get(),
                 "line.lag" to lag.get(), "line.lag.seed" to lagSeed.get()
             )
-            listOf("-Dstage.mode=line") + properties.filterValues { it.isNotBlank() }.map { (key, value) -> "-D$key=$value" }
+            val recording = if (jfr.get()) {
+                listOf("-XX:StartFlightRecording=filename=line.jfr,settings=profile,dumponexit=true")
+            } else {
+                emptyList()
+            }
+            listOf("-Dstage.mode=line") + recording +
+                properties.filterValues { it.isNotBlank() }.map { (key, value) -> "-D$key=$value" }
         })
         jvmArgs("-Xms2G", "-Xmx2G", "-Dcom.mojang.eula.agree=true")
     }

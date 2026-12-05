@@ -17,6 +17,9 @@ inputs:
   grim:
     description: Run Grim next to AntiCheat
     default: "false"
+  jfr:
+    description: Record the Line server with Java Flight Recorder (line.jfr in the artifact)
+    default: "false"
   name:
     description: Name of the uploaded artifact
     default: line
@@ -47,11 +50,13 @@ runs:
         NETWORK: ${{ inputs.network }}
         LAG: ${{ inputs.lag }}
         GRIM: ${{ inputs.grim }}
+        JFR: ${{ inputs.jfr }}
       run: |
         args=(-p e2e line --console=plain "-Pline.passes=$PASSES" "-Pline.lag=$LAG")
         if [ -n "$ONLY" ]; then args+=("-Pline.only=$ONLY"); fi
         if [ "$NETWORK" != "direct" ]; then args+=("-Pline.network=$NETWORK"); fi
         if [ "$GRIM" = "true" ]; then args+=(-PwithGrim); fi
+        if [ "$JFR" = "true" ]; then args+=(-Pline.jfr); fi
         xvfb-run -a -s "-screen 0 1280x720x24" bash ./gradlew "${args[@]}"
     # Not under act (local testing), whose artifact server does not speak upload-artifact v7.
     - name: Upload the results
@@ -64,4 +69,5 @@ runs:
           e2e/stage/run/line/plugins/AntiCheatStage/line/
           e2e/stage/run/line/plugins/AntiCheat/traces/
           e2e/stage/run/line/logs/latest.log
+          e2e/stage/run/line/line.jfr
           e2e/agent/run/line-client/logs/latest.log

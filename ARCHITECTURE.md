@@ -242,6 +242,7 @@ exemption and restores the VL saved when the player last left, minus the decay t
 | `config`         | `PluginConfig`, `CheckConfig`, `FrameworkConfig` records, `ConfigManager` (reload)        |
 | `command`        | `/ac`                                                                                      |
 | `gui`            | `/ac gui` menus: `Menu` / `PagedMenu` base classes, `Icon` builder, `GuiManager`; clicks come through `listener/MenuListener`, edits go to `config.yml` through `ConfigManager.edit` |
+| `profile`        | `Profiler`: time of every check call, the capture, the drain and the tick, while started through `AntiCheatApi.startProfiling` |
 | `util`           | `MathUtil` (pure), `LocationUtil` (world queries, main thread), `MainThread`               |
 
 ## Exemptions

@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import me.raph.anticheat.api.PerformanceProfile;
 import me.raph.anticheat.line.LineLag;
 import me.raph.anticheat.line.SegmentRun;
 import me.raph.anticheat.line.Style;
@@ -20,6 +21,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,7 +30,8 @@ import java.util.Map;
 
 /**
  * The results of a Line run: {@code results-<time>.json} (every segment of every pass with its verdict, reasons and
- * measures), a copy as {@code results.json} for the launcher, and {@code report.txt} for people.
+ * measures, and what AntiCheat cost), a copy as {@code results.json} for the launcher, and {@code report.txt} for
+ * people.
  */
 final class LineResults {
 
@@ -44,9 +47,11 @@ final class LineResults {
      * @param trace   where the agent's trace is kept, {@code null} when it was not recorded
      * @param grim    whether Grim was on the server (its offset is then a validity oracle)
      * @param lag     the server lag the stage injected, with its seed and what it did
+     * @param profile what AntiCheat cost from the agent's join to the end, {@code null} when the agent never joined
      */
     record Run(long startedMillis, long endedMillis, @Nullable String aborted, String bot, List<Style> passes,
-               int segments, @Nullable Path trace, boolean grim, LineLag lag, List<SegmentRun> runs) {
+               int segments, @Nullable Path trace, boolean grim, LineLag lag, List<SegmentRun> runs,
+               @Nullable PerformanceProfile profile) {
     }
 
     private final Path folder;
@@ -105,12 +110,49 @@ final class LineResults {
         JsonObject summary = new JsonObject();
         counts(run.runs()).forEach((verdict, count) -> summary.addProperty(verdict.name(), count));
         root.add("summary", summary);
+        root.add("performance", run.profile() == null ? null : json(run.profile()));
         JsonArray segments = new JsonArray();
         for (SegmentRun segment : run.runs()) {
             segments.add(json(segment));
         }
         root.add("segments", segments);
         return root;
+    }
+
+    /**
+     * Times in nanoseconds, as measured.
+     */
+    private static JsonObject json(PerformanceProfile profile) {
+        JsonObject object = new JsonObject();
+        object.addProperty("elapsedMillis", profile.elapsedMillis());
+        object.addProperty("inputs", profile.inputs());
+        PerformanceProfile.Ticks ticks = profile.ticks();
+        JsonObject tick = new JsonObject();
+        tick.addProperty("count", ticks.count());
+        tick.addProperty("meanNanos", ticks.meanNanos());
+        tick.addProperty("p50Nanos", ticks.p50Nanos());
+        tick.addProperty("p95Nanos", ticks.p95Nanos());
+        tick.addProperty("p99Nanos", ticks.p99Nanos());
+        tick.addProperty("p999Nanos", ticks.p999Nanos());
+        tick.addProperty("maxNanos", ticks.maxNanos());
+        tick.addProperty("budgetShare", ticks.budgetShare());
+        object.add("ticks", tick);
+        object.add("sections", json(profile.sections()));
+        object.add("checks", json(profile.checks()));
+        return object;
+    }
+
+    private static JsonObject json(Map<String, PerformanceProfile.Timing> timings) {
+        JsonObject object = new JsonObject();
+        timings.forEach((name, timing) -> {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("calls", timing.calls());
+            entry.addProperty("totalNanos", timing.totalNanos());
+            entry.addProperty("meanNanos", timing.meanNanos());
+            entry.addProperty("maxNanos", timing.maxNanos());
+            object.add(name, entry);
+        });
+        return object;
     }
 
     private static JsonObject json(SegmentRun run) {
@@ -216,7 +258,60 @@ final class LineResults {
             legend.add(initials(style) + " " + style.id());
         }
         out.append(String.join(", ", legend)).append(")\n");
+        if (run.profile() != null) {
+            out.append('\n').append(performance(run.profile()));
+        }
         return out.toString();
+    }
+
+    /**
+     * What AntiCheat cost: main thread time per tick, each part of the pipeline, then the checks, costliest first.
+     */
+    static String performance(PerformanceProfile profile) {
+        StringBuilder out = new StringBuilder();
+        PerformanceProfile.Ticks ticks = profile.ticks();
+        out.append(String.format(Locale.ROOT, "AntiCheat performance: %d s, %d ticks, %d inputs%n",
+                profile.elapsedMillis() / 1000L, ticks.count(), profile.inputs()));
+        out.append(String.format(Locale.ROOT,
+                "Main thread per tick: mean %s, p50 %s, p95 %s, p99 %s, p99.9 %s, max %s (%.3f%% of a 50 ms tick)%n",
+                millis(ticks.meanNanos()), millis(ticks.p50Nanos()), millis(ticks.p95Nanos()),
+                millis(ticks.p99Nanos()), millis(ticks.p999Nanos()), millis(ticks.maxNanos()),
+                ticks.budgetShare() * 100.0));
+        long checks = profile.checkNanos();
+        long mainThread = total(profile, PerformanceProfile.DRAIN) + total(profile, PerformanceProfile.TICK);
+        out.append(String.format(Locale.ROOT, "Checks: %s of %s on the main thread (%.1f%%), the rest is the"
+                        + " framework (client view, trackers, exemptions)%n", millis(checks), millis(mainThread),
+                mainThread == 0L ? 0.0 : checks * 100.0 / mainThread));
+        out.append('\n');
+        out.append(String.format(Locale.ROOT, "%-16s %12s %12s %12s %12s%n", "", "calls", "total", "mean", "max"));
+        profile.sections().forEach((name, timing) -> out.append(row(name, timing)));
+        out.append('\n');
+        profile.checks().entrySet().stream()
+               .sorted(Comparator.comparingLong(
+                       (Map.Entry<String, PerformanceProfile.Timing> entry) -> entry.getValue().totalNanos())
+                                 .reversed())
+               .forEach(entry -> out.append(row(entry.getKey(), entry.getValue())));
+        out.append("(capture runs on Netty threads, the rest on the main thread; every call includes the timer,"
+                + " tens of ns)\n");
+        return out.toString();
+    }
+
+    private static long total(PerformanceProfile profile, String section) {
+        PerformanceProfile.Timing timing = profile.sections().get(section);
+        return timing == null ? 0L : timing.totalNanos();
+    }
+
+    private static String row(String name, PerformanceProfile.Timing timing) {
+        return String.format(Locale.ROOT, "%-16s %12d %12s %12s %12s%n", name, timing.calls(),
+                millis(timing.totalNanos()), micros(timing.meanNanos()), micros(timing.maxNanos()));
+    }
+
+    private static String millis(double nanos) {
+        return String.format(Locale.ROOT, "%.3f ms", nanos / 1_000_000.0);
+    }
+
+    private static String micros(double nanos) {
+        return String.format(Locale.ROOT, "%.2f us", nanos / 1_000.0);
     }
 
     private static String initials(Style style) {
