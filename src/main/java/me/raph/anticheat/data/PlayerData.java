@@ -29,6 +29,7 @@ import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.network.PacketInbox;
 import me.raph.anticheat.network.PlayerConnection;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.profile.Profiler;
 import me.raph.anticheat.server.Answers;
 import me.raph.anticheat.server.BukkitProbes;
 import me.raph.anticheat.server.BukkitServerView;
@@ -156,6 +157,10 @@ public final class PlayerData {
      */
     private volatile Consumer<Outcome> outcomeListener = outcome -> {
     };
+    /**
+     * Times every check call while it runs. Set by {@link PlayerDataManager}; never started in replays.
+     */
+    private volatile Profiler profiler = Profiler.NONE;
 
     /**
      * @param player        the player
@@ -262,11 +267,13 @@ public final class PlayerData {
             if (!check.isActive()) {
                 continue;
             }
+            long begin = profiler.begin();
             try {
                 call.accept(handler);
             } catch (Throwable t) {
                 fail(check, t);
             }
+            profiler.endCheck(check.id(), begin);
             if (nearMisses) {
                 checkNearMiss(check);
             }
@@ -421,6 +428,13 @@ public final class PlayerData {
      */
     public void onOutcome(Consumer<Outcome> listener) {
         this.outcomeListener = listener;
+    }
+
+    /**
+     * Measures this player's check calls with {@code profiler} (only while it runs).
+     */
+    public void setProfiler(Profiler profiler) {
+        this.profiler = Objects.requireNonNull(profiler, "profiler");
     }
 
     /**

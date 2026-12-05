@@ -673,6 +673,29 @@ Runs, on the development machine (Windows) unless said otherwise:
 - under act (Linux, Xvfb, software rendering): `corpus` passes, and a `smoke` of sprint jump over `stone`, `gap-2`,
   `arrows` and `boat` through the `poor` proxy with `spikes` passes with a faithful self-replay.
 
+#### Performance profiling
+
+Every Line run also measures what AntiCheat costs. The stage starts AntiCheat's profiler
+(`AntiCheatApi.startProfiling`) when the agent joins and reads it (`AntiCheatApi.profile`) when the run ends, so the
+numbers cover the join (its chunks), every pass and the pads, under the run's network profile and server lag. `Profiler` (package
+`profile`) measures, while started:
+
+- the main thread time of every server tick (the drain, then the tick): mean, p50, p95, p99, p99.9, max, and the
+  mean as a share of a 50 ms tick;
+- each part of the pipeline: `capture-client` and `capture-server` (decoding and queueing, on Netty threads),
+  `drain` and `tick` (main thread);
+- every check by id: calls, total, mean and max per call, and the checks' share of the main thread time (the rest
+  is the framework: client view, trackers, exemptions).
+
+They go into `results.json` (`performance`, in nanoseconds) and at the end of `report.txt`, which `lineFidelity`
+prints. When off, each measuring point costs one volatile read; when on, every call includes the timer (two
+`System.nanoTime()`, tens of nanoseconds), which is most of what a check that does almost nothing shows. The numbers
+are live ones, on a machine that also runs the client: compare runs made on the same machine and settings.
+
+To see where the time goes inside a section, `-Pline.jfr` records the whole server with Java Flight Recorder
+(`settings=profile`) into `e2e/stage/run/line/line.jfr`, for JDK Mission Control or `jfr print`. In CI it is the
+smoke suite's `jfr` input, and the recording is part of the artifact.
+
 Left for later: client FPS caps and freezes, parallel clients, the wet line (riptide in a rain world), the remaining
 Proving Ground zones, and AdvancedReplay.
 

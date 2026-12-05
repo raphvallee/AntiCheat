@@ -199,6 +199,8 @@ public final class LineMode implements Listener {
                     + " capture.bots?", player.getName());
         }
         api.label(player, "line");
+        // What AntiCheat costs over the run, from the join (its chunks and inventory) to the end.
+        api.startProfiling();
         player.setGameMode(GameMode.SURVIVAL);
         // The first pad once AntiCheat's join exemption is over (3 s), or the first segment would play exempt.
         plugin.getServer().getScheduler().runTaskLater(plugin, this::arrive, FIRST_PAD_DELAY_TICKS);
@@ -641,7 +643,7 @@ public final class LineMode implements Listener {
         finished = true;
         boolean grim = plugin.getServer().getPluginManager().getPlugin("GrimAC") != null;
         results.write(new LineResults.Run(startedMillis, System.currentTimeMillis(), aborted, settings.bot(),
-                settings.passes(), line.size(), trace, grim, lag, runs));
+                settings.passes(), line.size(), trace, grim, lag, runs, api.profile()));
         Player player = bot;
         if (player != null && player.isOnline()) {
             player.kick(Component.text(aborted == null ? "line finished" : "line aborted: " + aborted));

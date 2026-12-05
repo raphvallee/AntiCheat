@@ -11,6 +11,7 @@ import me.raph.anticheat.network.IntegrationInput;
 import me.raph.anticheat.network.PacketInbox;
 import me.raph.anticheat.network.PacketInput;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.profile.Profiler;
 import me.raph.anticheat.server.Answers;
 import me.raph.anticheat.server.Outcome;
 import me.raph.anticheat.server.ServerEvent;
@@ -57,14 +58,24 @@ public final class PacketInputDispatcher {
     private final CombatListener combat;
     private final Supplier<PluginConfig> config;
     private final Logger logger;
+    private final Profiler profiler;
 
     public PacketInputDispatcher(PlayerDataManager dataManager, MovementListener movement, CombatListener combat,
                                  Supplier<PluginConfig> config, Logger logger) {
+        this(dataManager, movement, combat, config, logger, Profiler.NONE);
+    }
+
+    /**
+     * @param profiler counts the inputs drained
+     */
+    public PacketInputDispatcher(PlayerDataManager dataManager, MovementListener movement, CombatListener combat,
+                                 Supplier<PluginConfig> config, Logger logger, Profiler profiler) {
         this.dataManager = dataManager;
         this.movement = movement;
         this.combat = combat;
         this.config = config;
         this.logger = logger;
+        this.profiler = profiler;
     }
 
     /**
@@ -81,13 +92,16 @@ public final class PacketInputDispatcher {
         PacketInbox inbox = data.inbox();
         // Bounded: inputs that arrive while draining wait for the next tick, so a flood cannot stall this one.
         int budget = inbox.size();
+        int processed = 0;
         for (int i = 0; i < budget && !data.isRemoved(); i++) {
             PacketInbox.Received received = inbox.poll();
             if (received == null) {
                 break;
             }
             process(data, received.input(), received.nanoTime());
+            processed++;
         }
+        profiler.inputs(processed);
         if (inbox.clearIfOverflowed()) {
             data.apply(new ServerEvent.LostPackets());
             logger.warn("Dropped packets of {}: more than {} were waiting at once", data.name(), inbox.capacity());
