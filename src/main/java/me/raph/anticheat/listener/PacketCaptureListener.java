@@ -29,6 +29,7 @@ import me.raph.anticheat.network.ClientPacket;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.network.PlayerConnection;
 import me.raph.anticheat.network.ServerPacket;
+import me.raph.anticheat.profile.Profiler;
 import me.raph.anticheat.update.BlockPos;
 import me.raph.anticheat.update.Vec3;
 import org.bukkit.GameMode;
@@ -65,10 +66,12 @@ public final class PacketCaptureListener implements PacketListener {
 
     private final ConnectionManager connections;
     private final Supplier<PluginConfig> config;
+    private final Profiler profiler;
 
-    public PacketCaptureListener(ConnectionManager connections, Supplier<PluginConfig> config) {
+    public PacketCaptureListener(ConnectionManager connections, Supplier<PluginConfig> config, Profiler profiler) {
         this.connections = connections;
         this.config = config;
+        this.profiler = profiler;
     }
 
     private static EquipmentSlot hand(InteractionHand hand) {
@@ -127,10 +130,12 @@ public final class PacketCaptureListener implements PacketListener {
             return;
         }
         long now = System.nanoTime();
+        long begin = profiler.begin();
         ClientPacket packet = decodeClient(event);
         if (packet != null) {
             connection.inbox().offer(packet, now);
         }
+        profiler.end(Profiler.CAPTURE_CLIENT, begin);
     }
 
     private @Nullable ClientPacket decodeClient(PacketReceiveEvent event) {
@@ -343,12 +348,14 @@ public final class PacketCaptureListener implements PacketListener {
             return;
         }
         long now = System.nanoTime();
+        long begin = profiler.begin();
         List<ServerPacket> packets = decodeServer(event, connection);
         boolean transaction = false;
         for (ServerPacket packet : packets) {
             connection.inbox().offer(packet, now);
             transaction |= needsTransaction(packet, connection.entityId());
         }
+        profiler.end(Profiler.CAPTURE_SERVER, begin);
         if (transaction) {
             // Right after this packet, so the client's answer tells exactly when it applied it.
             event.getTasksAfterSend().add(connection::sendTransaction);

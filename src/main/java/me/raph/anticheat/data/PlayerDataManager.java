@@ -6,6 +6,7 @@ import me.raph.anticheat.config.FrameworkConfig;
 import me.raph.anticheat.config.PluginConfig;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.network.PlayerConnection;
+import me.raph.anticheat.profile.Profiler;
 import me.raph.anticheat.server.BukkitServerView;
 import me.raph.anticheat.server.Outcome;
 import me.raph.anticheat.server.ServerEvent;
@@ -49,6 +50,7 @@ public final class PlayerDataManager {
     private final ConnectionManager connections;
     private volatile boolean predictionAvailable;
     private volatile JoinHook joinHook = JoinHook.NONE;
+    private volatile Profiler profiler = Profiler.NONE;
     private volatile BiConsumer<PlayerData, Outcome> outcomeListener = (data, outcome) -> {
     };
 
@@ -86,11 +88,13 @@ public final class PlayerDataManager {
         PlayerConnection connection = connections.attach(player);
         connection.setEntityId(player.getEntityId());
         BukkitServerView server = new BukkitServerView();
+        server.setProfiler(profiler);
         // Before the data exists, so a recording starts with the join itself.
         server.setSink(joinHook.sinkFor(player));
         server.step(Step.JOIN);
         PlayerData data = new PlayerData(player, plugin, config, violationSink, registry, connection, server);
         data.onOutcome(outcome -> outcomeListener.accept(data, outcome));
+        data.setProfiler(profiler);
         data.setPredictionAvailable(predictionAvailable);
         data.join(JOIN_EXEMPT_MS);
         restoreVl(data);
@@ -136,6 +140,13 @@ public final class PlayerDataManager {
         if (sink != null) {
             sink.end(reason);
         }
+    }
+
+    /**
+     * Times the checks of every player created from now on. Set once, before any player joins.
+     */
+    public void setProfiler(Profiler profiler) {
+        this.profiler = profiler;
     }
 
     /**

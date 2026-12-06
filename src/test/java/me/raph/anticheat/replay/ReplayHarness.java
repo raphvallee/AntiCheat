@@ -14,6 +14,7 @@ import me.raph.anticheat.listener.PacketInputDispatcher;
 import me.raph.anticheat.network.ConnectionManager;
 import me.raph.anticheat.network.PacketInput;
 import me.raph.anticheat.network.PlayerConnection;
+import me.raph.anticheat.profile.Profiler;
 import me.raph.anticheat.server.Answer;
 import me.raph.anticheat.server.Answers;
 import me.raph.anticheat.server.Outcome;
@@ -45,7 +46,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>{@code TICK} step: {@link PlayerData#serverTick};</li>
  *   <li>events are applied where they were recorded (a config reload swaps the config first).</li>
  * </ul>
- * Only one player per trace. Not thread safe.
+ * Only one player per trace. Not thread safe. {@link Session} walks the same replay one server tick at a time, so the
+ * benchmark can run many players at once.
  */
 public final class ReplayHarness {
 
@@ -79,7 +81,7 @@ public final class ReplayHarness {
     public static ReplayResult replay(Path trace, Mode mode) throws IOException {
         OfflinePacketEvents.install();
         try (TraceReader reader = TraceReader.open(trace)) {
-            return new Run(new TraceCursor(reader), mode == Mode.LENIENT).run();
+            return new Run(new TraceCursor(reader), mode == Mode.LENIENT, Profiler.NONE).run();
         }
     }
 
@@ -126,6 +128,7 @@ public final class ReplayHarness {
 
         private final TraceCursor cursor;
         private final boolean lenient;
+        private final Profiler profiler;
         private final List<Outcome> recorded = new ArrayList<>();
         private final AtomicReference<PluginConfig> config = new AtomicReference<>();
         private final CheckRegistry registry = CheckRegistry.defaults();
@@ -133,6 +136,7 @@ public final class ReplayHarness {
         private ReplaySink sink;
         private ReplayServerView view;
         private PacketInputDispatcher dispatcher;
+        private Plugin plugin;
         private @Nullable PlayerData data;
         private boolean inDrain;
         /**
@@ -140,16 +144,35 @@ public final class ReplayHarness {
          * {@link ReplayServerView}.
          */
         private boolean warmup;
+        /**
+         * Set by the TICK step once its tick is replayed, read by {@link #advanceTick()}.
+         */
+        private boolean tickWalked;
+        private boolean ended;
+        private @Nullable ReplayFailure failure;
         private int inputs;
         private int ticks;
         private int unused;
 
-        Run(TraceCursor cursor, boolean lenient) {
+        Run(TraceCursor cursor, boolean lenient, Profiler profiler) {
             this.cursor = cursor;
             this.lenient = lenient;
+            this.profiler = profiler;
         }
 
         ReplayResult run() {
+            start();
+            boolean more = true;
+            while (more) {
+                more = advanceTick();
+            }
+            return result();
+        }
+
+        /**
+         * Everything before the first entry is walked: the header, the config, the view and the pipeline.
+         */
+        void start() {
             if (!(cursor.next() instanceof TraceEntry.Header first)) {
                 throw new ReplayFailure(ReplayFailure.Kind.BAD_TRACE, "the trace does not start with a header");
             }
@@ -157,15 +180,22 @@ public final class ReplayHarness {
             config.set(parseConfig(header.config()));
             sink = new ReplaySink(header.nearMisses());
             view = new ReplayServerView(cursor, sink, lenient);
-            Plugin plugin = plugin();
+            plugin = plugin();
             PlayerDataManager manager = new PlayerDataManager(plugin, config::get, violation -> {
             }, registry, new ConnectionManager());
             dispatcher = new PacketInputDispatcher(manager, new MovementListener(manager),
                     new CombatListener(manager), config::get, NOPLogger.NOP_LOGGER);
             view.route(this::applyEvent, recorded::add);
+        }
 
-            boolean ended = false;
-            ReplayFailure failure = null;
+        /**
+         * Walks the entries up to and including the next server tick. Returns true after a tick, false when the walk
+         * is over: at the end entry, at the end of the trace, or at a failure, which is kept for {@link #result()}.
+         */
+        boolean advanceTick() {
+            if (ended || failure != null) {
+                return false;
+            }
             try {
                 TraceEntry entry;
                 while (!ended && (entry = cursor.peek()) != null) {
@@ -182,10 +212,21 @@ public final class ReplayHarness {
                     if (seen != null) {
                         throw seen;
                     }
+                    if (tickWalked) {
+                        tickWalked = false;
+                        return true;
+                    }
                 }
             } catch (ReplayFailure e) {
                 failure = e;
             }
+            return false;
+        }
+
+        /**
+         * What was replayed so far: the whole replay once {@link #advanceTick()} returned false.
+         */
+        ReplayResult result() {
             return new ReplayResult(header, recorded, sink.outcomes, failure, inputs, ticks,
                     !ended && cursor.truncated(),
                     new ReplayResult.Approximations(view.reordered(), view.filled(), unused));
@@ -239,6 +280,7 @@ public final class ReplayHarness {
                     data = new PlayerData(player(header.player(), header.playerName()), plugin, config::get,
                             violation -> {
                             }, registry, new PlayerConnection(null), view);
+                    data.setProfiler(profiler);
                     data.join(PlayerDataManager.JOIN_EXEMPT_MS);
                 }
                 case DRAIN -> {
@@ -251,6 +293,7 @@ public final class ReplayHarness {
                     ticks++;
                     data.beginStep(Step.TICK);
                     data.serverTick();
+                    tickWalked = true;
                 }
             }
         }
@@ -277,6 +320,72 @@ public final class ReplayHarness {
             } catch (ConfigManager.ConfigException e) {
                 throw new ReplayFailure(ReplayFailure.Kind.BAD_TRACE, "the recorded config cannot be read: "
                         + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * A trace decoded once, to be shared by many sessions.
+     *
+     * @param entries   every entry of the trace, in order
+     * @param truncated whether the file ended in the middle of an entry
+     */
+    public record Loaded(List<TraceEntry> entries, boolean truncated) {
+    }
+
+    /**
+     * A replay walked one server tick at a time, for the benchmark. Not thread safe.
+     */
+    public static final class Session {
+
+        private final Run run;
+
+        private Session(Run run) {
+            this.run = run;
+        }
+
+        /**
+         * Opens a replay of {@code trace}, at its start: the header is checked and the pipeline is built, but no
+         * entry is walked yet. Only the first call to {@link #advanceTick()} walks the join.
+         *
+         * @throws ReplayFailure if the trace does not start with a header, or its config cannot be read
+         */
+        public static Session open(Loaded trace, Mode mode, Profiler profiler) {
+            OfflinePacketEvents.install();
+            Run run = new Run(new TraceCursor(trace.entries(), trace.truncated()), mode == Mode.LENIENT, profiler);
+            run.start();
+            return new Session(run);
+        }
+
+        /**
+         * Walks the trace up to and including the next server tick.
+         *
+         * @return true after a tick, false once the walk is over (see {@link #result()} for why)
+         */
+        public boolean advanceTick() {
+            return run.advanceTick();
+        }
+
+        /**
+         * What was replayed so far: the whole replay once {@link #advanceTick()} returned false.
+         */
+        public ReplayResult result() {
+            return run.result();
+        }
+
+        /**
+         * Reads every entry of a trace once, for {@link #open}. Decoding needs the packet registries, so they are
+         * installed here too.
+         */
+        public static Loaded load(Path trace) throws IOException {
+            OfflinePacketEvents.install();
+            List<TraceEntry> entries = new ArrayList<>();
+            try (TraceReader reader = TraceReader.open(trace)) {
+                TraceEntry entry;
+                while ((entry = reader.next()) != null) {
+                    entries.add(entry);
+                }
+                return new Loaded(List.copyOf(entries), reader.truncated());
             }
         }
     }

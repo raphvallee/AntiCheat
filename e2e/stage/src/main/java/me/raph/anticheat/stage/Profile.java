@@ -22,7 +22,7 @@ import java.util.Locale;
  * <p>{@code proving-ground}: session recording on (with the consent dialog), setbacks off and every punishment
  * removed, so one false positive never hides the next. Alerts stay as configured.
  *
- * <p>{@code line}: the same, plus the Line agent as a bot (recorded without the dialog) whose sessions are kept
+ * <p>{@code line}: the same, plus the Line agents as bots (recorded without the dialog) whose sessions are kept
  * whole, so every run can be replayed for the fidelity check.
  */
 final class Profile {
@@ -35,9 +35,9 @@ final class Profile {
     }
 
     /**
-     * @param bot the Line agent's name, for the {@code line} profile
+     * @param bots the Line agents' names, for the {@code line} profile
      */
-    static void apply(String profile, String bot, File pluginsFolder, Plugin antiCheat, Logger logger) {
+    static void apply(String profile, List<String> bots, File pluginsFolder, Plugin antiCheat, Logger logger) {
         if (profile.equalsIgnoreCase(NONE)) {
             return;
         }
@@ -66,11 +66,13 @@ final class Profile {
             set(yaml, "framework.setbacks", false, changes);
             if (line) {
                 set(yaml, "capture.keep-bot-sessions", true, changes);
-                List<String> bots = new ArrayList<>(yaml.getStringList("capture.bots"));
-                if (bots.stream().noneMatch(name -> name.equalsIgnoreCase(bot))) {
-                    bots.add(bot);
-                    yaml.set("capture.bots", bots);
-                    changes.add("capture.bots+=" + bot);
+                List<String> captured = new ArrayList<>(yaml.getStringList("capture.bots"));
+                for (String bot : bots) {
+                    if (captured.stream().noneMatch(name -> name.equalsIgnoreCase(bot))) {
+                        captured.add(bot);
+                        yaml.set("capture.bots", captured);
+                        changes.add("capture.bots+=" + bot);
+                    }
                 }
             }
             ConfigurationSection checks = yaml.getConfigurationSection("checks");

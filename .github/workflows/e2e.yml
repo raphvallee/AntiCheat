@@ -15,6 +15,10 @@ on:
         description: "Line passes for the smoke suite (comma separated styles)"
         type: string
         default: sprint-jump
+      clients:
+        description: "How many clients play at once, each its own passes (at most one per pass)"
+        type: string
+        default: '1'
       only:
         description: "Segments to play in the smoke suite (comma separated ids, empty for all; the canary always plays)"
         type: string
@@ -31,6 +35,10 @@ on:
         default: none
       grim:
         description: "Run Grim next to AntiCheat as a validity oracle"
+        type: boolean
+        default: false
+      jfr:
+        description: "Record the Line server with Java Flight Recorder (smoke suite)"
         type: boolean
         default: false
 
@@ -77,10 +85,12 @@ jobs:
       - uses: ./.github/actions/line
         with:
           passes: ${{ inputs.passes }}
+          clients: ${{ inputs.clients }}
           only: ${{ inputs.only }}
           network: ${{ inputs.network }}
           lag: ${{ inputs.lag }}
           grim: ${{ inputs.grim }}
+          jfr: ${{ inputs.jfr }}
           name: line-smoke
 
   matrix:

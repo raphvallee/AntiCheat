@@ -1,8 +1,11 @@
 package me.raph.anticheat.server;
 
+import me.raph.anticheat.profile.Profiler;
+import me.raph.anticheat.profile.TimedSink;
 import org.bukkit.Bukkit;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -19,6 +22,7 @@ public final class BukkitServerView implements ServerView {
     private volatile long nanos = System.nanoTime();
     private volatile int tick = currentTick();
     private volatile @Nullable TraceSink sink;
+    private volatile Profiler profiler = Profiler.NONE;
 
     /**
      * The current server tick, 0 when there is no server (tests).
@@ -55,7 +59,9 @@ public final class BukkitServerView implements ServerView {
 
     @Override
     public <T> T answer(Answer<T> question, @Nullable String argument, Supplier<T> live) {
+        long begin = profiler.begin();
         T value = live.get();
+        profiler.end(Profiler.SERVER_READS, begin);
         TraceSink current = sink;
         if (current != null) {
             current.answer(question, argument, value);
@@ -69,9 +75,27 @@ public final class BukkitServerView implements ServerView {
     }
 
     /**
-     * Starts or stops recording this player. Main thread only.
+     * Times this view's server reads, and the sinks set after this call, with profiler. Set it before setSink.
+     */
+    public void setProfiler(Profiler profiler) {
+        this.profiler = Objects.requireNonNull(profiler, "profiler");
+    }
+
+    /**
+     * Starts or stops recording this player, timing the sink as RECORD. Main thread only.
      */
     public void setSink(@Nullable TraceSink sink) {
-        this.sink = sink;
+        this.sink = sink == null || sink instanceof TimedSink ? sink : new TimedSink(sink, profiler);
+    }
+
+    /**
+     * Whether {@code candidate} is the sink this view writes to, directly or through its {@link TimedSink}.
+     */
+    public boolean isSink(TraceSink candidate) {
+        TraceSink current = sink;
+        if (current instanceof TimedSink timed) {
+            current = timed.delegate();
+        }
+        return current == candidate;
     }
 }

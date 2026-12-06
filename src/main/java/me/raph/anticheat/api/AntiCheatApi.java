@@ -96,4 +96,16 @@ public interface AntiCheatApi {
      * since (no Grim bridge, or no move).
      */
     double takePredictionOffset(Player player);
+
+    /**
+     * Starts measuring what the anticheat costs (every check, the packet pipeline, the main thread time per tick),
+     * dropping what was measured before. Off until then.
+     */
+    void startProfiling();
+
+    /**
+     * What the anticheat cost since {@link #startProfiling()}, or {@code null} if profiling never started.
+     * Profiling goes on.
+     */
+    @Nullable PerformanceProfile profile();
 }

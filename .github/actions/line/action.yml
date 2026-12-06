@@ -5,6 +5,9 @@ inputs:
   passes:
     description: Comma separated pass styles
     required: true
+  clients:
+    description: How many clients play at once, each its own passes (at most one per pass)
+    default: "1"
   only:
     description: Comma separated segment ids to play, empty for all
     default: ""
@@ -16,6 +19,9 @@ inputs:
     default: none
   grim:
     description: Run Grim next to AntiCheat
+    default: "false"
+  jfr:
+    description: Record the Line server with Java Flight Recorder (line.jfr in the artifact)
     default: "false"
   name:
     description: Name of the uploaded artifact
@@ -43,15 +49,20 @@ runs:
       env:
         LIBGL_ALWAYS_SOFTWARE: "1"
         PASSES: ${{ inputs.passes }}
+        CLIENTS: ${{ inputs.clients }}
         ONLY: ${{ inputs.only }}
         NETWORK: ${{ inputs.network }}
         LAG: ${{ inputs.lag }}
         GRIM: ${{ inputs.grim }}
+        JFR: ${{ inputs.jfr }}
       run: |
-        args=(-p e2e line --console=plain "-Pline.passes=$PASSES" "-Pline.lag=$LAG")
+        args=(-p e2e line --console=plain "-Pline.passes=$PASSES" "-Pline.lag=$LAG" "-Pline.clients=$CLIENTS")
+        # Each client, the server and the proxy hold a worker for the whole run, so clients + 3 (default: CPU count).
+        args+=("--max-workers=$((CLIENTS + 3))")
         if [ -n "$ONLY" ]; then args+=("-Pline.only=$ONLY"); fi
         if [ "$NETWORK" != "direct" ]; then args+=("-Pline.network=$NETWORK"); fi
         if [ "$GRIM" = "true" ]; then args+=(-PwithGrim); fi
+        if [ "$JFR" = "true" ]; then args+=(-Pline.jfr); fi
         xvfb-run -a -s "-screen 0 1280x720x24" bash ./gradlew "${args[@]}"
     # Not under act (local testing), whose artifact server does not speak upload-artifact v7.
     - name: Upload the results
@@ -64,4 +75,6 @@ runs:
           e2e/stage/run/line/plugins/AntiCheatStage/line/
           e2e/stage/run/line/plugins/AntiCheat/traces/
           e2e/stage/run/line/logs/latest.log
+          e2e/stage/run/line/line.jfr
           e2e/agent/run/line-client/logs/latest.log
+          e2e/agent/run/line-client-*/logs/latest.log

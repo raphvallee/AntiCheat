@@ -22,6 +22,7 @@ import me.raph.anticheat.integration.grim.GrimIntegration;
 import me.raph.anticheat.integration.grim.GrimStatus;
 import me.raph.anticheat.listener.*;
 import me.raph.anticheat.network.ConnectionManager;
+import me.raph.anticheat.profile.Profiler;
 import me.raph.anticheat.server.Outcome;
 import me.raph.anticheat.util.MainThread;
 import me.raph.anticheat.violation.AlertManager;
@@ -68,7 +69,9 @@ public final class AntiCheatPlugin extends JavaPlugin {
                 uuid -> dataManager != null && dataManager.isBypassing(uuid));
         violationHandler = new ViolationHandler(this, config::get, alerts, punishments);
         ConnectionManager connections = new ConnectionManager();
+        Profiler profiler = new Profiler();
         dataManager = new PlayerDataManager(this, config::get, violationHandler::handle, registry, connections);
+        dataManager.setProfiler(profiler);
         // Before any player data is created, so recovery of crashed traces runs before new recordings start.
         CaptureManager capture = new CaptureManager(this, config::get, config::yaml, dataManager, alerts,
                 getDataFolder().toPath().resolve("traces"));
@@ -77,12 +80,12 @@ public final class AntiCheatPlugin extends JavaPlugin {
         dataManager.setJoinHook(capture);
         dataManager.setOutcomeListener((data, outcome) -> getServer().getPluginManager().callEvent(
                 new OutcomeEvent(data.player(), outcome, data.server().sink() != null)));
-        getServer().getServicesManager().register(AntiCheatApi.class, new CaptureApi(capture), this,
+        getServer().getServicesManager().register(AntiCheatApi.class, new CaptureApi(capture, profiler), this,
                 ServicePriority.Normal);
 
         MovementListener movement = new MovementListener(dataManager);
         PacketInputDispatcher packetInputs = new PacketInputDispatcher(dataManager, movement,
-                new CombatListener(dataManager), config::get, getSLF4JLogger());
+                new CombatListener(dataManager), config::get, getSLF4JLogger(), profiler);
         capture.setKeyframes(new Keyframes(dataManager, packetInputs));
         alerts.setButtons(capture::falsePositiveButton);
         punishments.setBeforePunish(capture::punished);
@@ -93,6 +96,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
         plugins.registerEvents(new ExemptionListener(dataManager), this);
         plugins.registerEvents(new TransactionListener(dataManager), this);
         plugins.registerEvents(new ConsentListener(capture, config::get, getSLF4JLogger()), this);
+        plugins.registerEvents(new TagReloadListener(), this);
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
                 new PacketLimiterListener(this, connections, config::get, player -> {
                     PlayerData data = dataManager.get(player);
@@ -102,7 +106,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
                     }
                 }), PacketListenerPriority.LOWEST));
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
-                new PacketCaptureListener(connections, config::get), PacketListenerPriority.MONITOR));
+                new PacketCaptureListener(connections, config::get, profiler), PacketListenerPriority.MONITOR));
 
         // Optional: GrimAC is a soft dependency, so it is enabled by now when installed. Without the supported
         // release, no Grim class is ever loaded.
@@ -134,8 +138,11 @@ public final class AntiCheatPlugin extends JavaPlugin {
 
         getServer().getScheduler().runTaskTimer(this, () -> {
             // Packets first, so exemptions and tick checks see this tick's moves and attacks.
+            long begin = profiler.begin();
             packetInputs.tick();
+            long drained = profiler.end(Profiler.DRAIN, begin);
             dataManager.tick();
+            profiler.serverTick(begin, profiler.end(Profiler.TICK, drained), dataManager.size());
         }, 1L, 1L);
         getServer().getScheduler().runTaskTimer(this, () -> {
             dataManager.secondTick();

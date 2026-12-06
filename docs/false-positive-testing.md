@@ -673,7 +673,68 @@ Runs, on the development machine (Windows) unless said otherwise:
 - under act (Linux, Xvfb, software rendering): `corpus` passes, and a `smoke` of sprint jump over `stone`, `gap-2`,
   `arrows` and `boat` through the `poor` proxy with `spikes` passes with a faithful self-replay.
 
-Left for later: client FPS caps and freezes, parallel clients, the wet line (riptide in a rain world), the remaining
+#### Performance profiling
+
+Every Line run also measures what AntiCheat costs. The stage starts AntiCheat's profiler
+(`AntiCheatApi.startProfiling`) when the agent joins and reads it (`AntiCheatApi.profile`) when the run ends, so the
+numbers cover the join (its chunks), every pass and the pads, under the run's network profile and server lag. `Profiler` (package
+`profile`) measures, while started:
+
+- the main thread time of every server tick (the drain, then the tick): mean, p50, p95, p99, p99.9, max, and the
+  mean as a share of a 50 ms tick;
+- each part of the pipeline: `capture-client` and `capture-server` (decoding and queueing, on Netty threads),
+  `drain` and `tick` (main thread);
+- every check by id: calls, total, mean and max per call, and the checks' share of the main thread time (the rest
+  is the framework: client view, trackers, exemptions);
+- the main thread time per player and tick: every tick's time over the players online at that tick, summed, so it
+  stays right when agents join and leave during the run;
+- `server-reads` (every read of the server through `ServerView`, timed in `BukkitServerView`) and `record` (writing
+  the player's trace, a `TimedSink` around the Flight Recorder or rolling buffer), both part of `drain` and `tick`.
+
+They go into `results.json` (`performance`, in nanoseconds) and at the end of `report.txt`, which `lineFidelity`
+prints. When off, each measuring point costs one volatile read; when on, every call includes the timer (two
+`System.nanoTime()`, tens of nanoseconds), which is most of what a check that does almost nothing shows. The numbers
+are live ones, on a machine that also runs the client: compare runs made on the same machine and settings.
+
+To see where the time goes inside a section, `-Pline.jfr` records the whole server with Java Flight Recorder
+(`settings=profile`) into `e2e/stage/run/line/line.jfr`, for JDK Mission Control or `jfr print`. In CI it is the
+smoke suite's `jfr` input, and the recording is part of the artifact.
+
+**Parallel clients**: `-Pline.clients=N` starts N clients at once (`LineBot1` .. `LineBotN`, run folders
+`e2e/agent/run/line-client` and `line-client-<k>`), never more than the distinct styles of the run. Each style
+belongs to one agent (distinct style j to agent j mod N), so an agent plays its passes in its own lanes and two
+agents never share a lane; the stage tracks each agent apart (`AgentRun`), cleans up only the agent's own lane, kicks
+an agent once it played all its passes, and ends the run when every agent is done. A canary that does not flag, an
+agent that leaves early or never joins aborts the whole run. `results.json` lists the `agents` (name, passes, trace)
+and names the agent of every segment; `lineFidelity` replays every agent's trace. `-Pline.keep` keeps clean traces
+(for `replayBench`). In CI it is the smoke suite's `clients` input, and the action gives Gradle `clients + 3`
+workers (each client, the server and the proxy hold one for the whole run). Four agents play the walk, sprint, sprint
+jump and sneak passes in 11 minutes instead of about 20. In two full four agent runs, `arrows` (and once
+`wind-charges` and the walk `minecart`) were `INVALID` in some lanes: no projectile hit, the cart did not start. The
+same segments pass with one agent and in shorter parallel runs (`-Pline.only`): still open.
+
+**Replay benchmark**: `./gradlew replayBench --args="<trace> [--players 1,10,50] [--rounds 3] [--warmup 5]"` replays
+one kept trace as N players at once, on one thread, a server tick at a time (`ReplayHarness.Session`), times each
+player's work and checks that every copy still reproduces the live outcomes. It reports the time per tick for N
+players, the time per player and tick, how many players fit in a 5, 10 or 25 ms budget, and the checks.
+`-Pbench.jfr` records it into `build/bench.jfr`. Replayed answers stand in for the server reads and nothing is
+recorded, so it measures the pipeline alone, without Bukkit.
+
+What the numbers said (December 2026, development machine):
+
+- the pipeline alone (replay benchmark, one sprint jump pass): about 1 microsecond per player and tick, flat from 10
+  to 100 players (100 players: 0.1 ms per tick);
+- live, four agents: 51 to 83 microseconds per player and tick depending on the run (the same machine runs the four
+  clients; every section moved together between the two runs). About 26% is server reads, 31% trace recording
+  (bots are always recorded on the Line, a server only records the players it watches), 7% checks;
+- the costliest server read is the movement probe (`BukkitProbes.move`). Its block scan asked Bukkit for the tags of
+  every block (`Tag.isTagged`); `BlockKinds` now caches them per material (cleared when the server reloads its tags),
+  and the scan reads materials without building `Block` objects. What is left of the scan is the chunk lookup of
+  every block (`World.getType`);
+- so, without recording, about 35 to 57 microseconds per player and tick: 100 players take 3.5 to 5.7 ms of a 50 ms
+  tick. Moving the pipeline to Netty threads is not needed for that.
+
+Left for later: client FPS caps and freezes, the wet line (riptide in a rain world), the remaining
 Proving Ground zones, and AdvancedReplay.
 
 ## 5. Vouch in practice (idea 3)
@@ -749,8 +810,7 @@ e2e/            separate Gradle build, so the plugin build never configures Fabr
   line/         the Line as data: styles, segment catalog, layout, the agent's driver, verdicts
   agent/        Fabric client mod: keys and clicks, segment programs, canary path
   build.gradle.kts
-                the launcher: the line task runs server, agent and proxy, then lineFidelity (later parallel
-                clients)
+                the launcher: the line task runs server, agents (-Pline.clients) and proxy, then lineFidelity
   proxy/        latency proxy, also usable alone by testers
   world/        structure templates (.nbt), zone and Line layouts, catalog.yml
 ```

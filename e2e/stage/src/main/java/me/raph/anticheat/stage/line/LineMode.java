@@ -45,19 +45,19 @@ import org.bukkit.util.Vector;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * The Line's sequencer (section 4.4), server side: builds the Line, waits for the agent, then runs every pass. Each
- * segment starts with a teleport to the pad before it (rotation, height, conditions and kit set there) and ends when
- * the agent reaches the next pad, by itself or not. Everything AntiCheat, Grim and the server did in between belongs
- * to the segment ({@link SegmentRun}); the verdicts go to the results file, and the run ends with a kick ("line
- * finished") and, by default, a server shutdown.
+ * The Line's sequencer (section 4.4), server side: builds the Line, waits for the agents, then runs their passes.
+ * Several agents play at once, each its own passes in its own lanes. Each segment starts with a teleport to the pad
+ * before it (rotation, height, conditions and kit set there) and ends when the agent reaches the next pad, by itself
+ * or not. Everything AntiCheat, Grim and the server did in between belongs to the segment ({@link SegmentRun}); the
+ * verdicts go to the results file. The run ends when every agent has played its passes, or when one of them aborts
+ * it: each agent gets a kick ("line finished"), and by default the server shuts down.
  *
- * <p>The agent gets no message: the lane and the pad tell it what to play.
+ * <p>The agents get no message: the lane and the pad tell them what to play.
  */
 public final class LineMode implements Listener {
 
@@ -125,17 +125,10 @@ public final class LineMode implements Listener {
     private final Logger logger;
     private final List<SegmentRun> runs = new ArrayList<>();
     private final LineLag lag;
+    private final List<AgentRun> agents;
     private @Nullable World world;
     private @Nullable LineBuilder builder;
-    private @Nullable Player bot;
-    private @Nullable Path trace;
-    private int pass;
-    private int index;
-    private @Nullable SegmentRun run;
-    private @Nullable Location pad;
-    private boolean triggered;
-    private int dispensed;
-    private double lastX = Double.NaN;
+    private boolean profiling;
     private boolean finished;
     private final long startedMillis = System.currentTimeMillis();
 
@@ -146,10 +139,15 @@ public final class LineMode implements Listener {
         this.logger = plugin.getSLF4JLogger();
         this.results = new LineResults(plugin.getDataFolder().toPath().resolve("line"), logger);
         this.lag = new LineLag(settings.lag(), settings.lagSeed());
+        List<AgentRun> built = new ArrayList<>();
+        for (int number = 0; number < settings.bots().size(); number++) {
+            built.add(new AgentRun(settings.bots().get(number), settings.passesOf(number)));
+        }
+        this.agents = List.copyOf(built);
     }
 
     /**
-     * Creates and builds the Line world, then waits for the agent.
+     * Creates and builds the Line world, then waits for the agents.
      */
     public void start() {
         World created = Worlds.testWorld(plugin.getServer(), settings.world());
@@ -158,11 +156,11 @@ public final class LineMode implements Listener {
         LineBuilder lineBuilder = new LineBuilder(line, created);
         builder = lineBuilder;
         lineBuilder.buildAll();
-        logger.info("Built the Line ({} segments, {} lanes, {} blocks long) in {} ms; waiting for {}, passes: {},"
-                        + " server lag: {} (seed {})",
+        logger.info("Built the Line ({} segments, {} lanes, {} blocks long) in {} ms; waiting for {} {} ({}),"
+                        + " passes: {}, server lag: {} (seed {})",
                 line.size(), Style.values().length, line.end(), (System.nanoTime() - begin) / 1_000_000L,
-                settings.bot(), settings.passes().stream().map(Style::id).toList(), settings.lag().id(),
-                settings.lagSeed());
+                agents.size(), agents.size() == 1 ? "agent" : "agents", String.join(", ", settings.bots()),
+                settings.passes().stream().map(Style::id).toList(), settings.lag().id(), settings.lagSeed());
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
         plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, 1L);
         if (settings.lag() != LineLag.Profile.NONE) {
@@ -170,51 +168,91 @@ public final class LineMode implements Listener {
         }
     }
 
-    private boolean isBot(Player player) {
-        return bot != null && bot.getUniqueId().equals(player.getUniqueId());
+    /**
+     * The agent whose player this is, or {@code null} when the player is not one.
+     */
+    private @Nullable AgentRun agentOf(Player player) {
+        for (AgentRun agent : agents) {
+            if (agent.is(player)) {
+                return agent;
+            }
+        }
+        return null;
     }
 
-    private Style style() {
-        return settings.passes().get(pass);
+    /**
+     * The agent with this name (case insensitive), or {@code null}.
+     */
+    private @Nullable AgentRun agentNamed(String name) {
+        for (AgentRun agent : agents) {
+            if (agent.name.equalsIgnoreCase(name)) {
+                return agent;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The segment the agent of this player is playing, or {@code null}.
+     */
+    private @Nullable SegmentRun runOf(Player player) {
+        AgentRun agent = agentOf(player);
+        return agent == null ? null : agent.run;
     }
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        if (finished || !player.getName().equalsIgnoreCase(settings.bot())) {
-            if (!player.getName().equalsIgnoreCase(settings.bot())) {
-                player.sendMessage(Component.text("This server runs The Line for its agent: watch, but do not walk"
-                        + " the lanes."));
-            }
+        AgentRun agent = agentNamed(player.getName());
+        // An agent that already played its passes only watches, like anyone else.
+        if (agent == null || agent.done) {
+            player.sendMessage(Component.text("This server runs The Line for its agents: watch, but do not walk"
+                    + " the lanes."));
             return;
         }
-        if (bot != null) {
-            abort("the agent joined twice");
+        if (finished) {
             return;
         }
-        bot = player;
-        trace = api.keptTrace(player);
+        if (agent.player != null) {
+            abort(agent.name + " joined twice");
+            return;
+        }
+        agent.player = player;
+        agent.joined = true;
+        agent.trace = api.keptTrace(player);
         if (!api.isRecorded(player)) {
             logger.warn("{} is not recorded: the Line runs, but there will be no trace to replay. Is it in"
                     + " capture.bots?", player.getName());
         }
         api.label(player, "line");
+        if (!profiling) {
+            // What AntiCheat costs over the run, from the join (its chunks and inventory) to the end. Starting it
+            // again would reset the profile, so only the first agent to join starts it.
+            profiling = true;
+            api.startProfiling();
+        }
         player.setGameMode(GameMode.SURVIVAL);
         // The first pad once AntiCheat's join exemption is over (3 s), or the first segment would play exempt.
-        plugin.getServer().getScheduler().runTaskLater(plugin, this::arrive, FIRST_PAD_DELAY_TICKS);
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> arrive(agent), FIRST_PAD_DELAY_TICKS);
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        if (isBot(event.getPlayer()) && !finished) {
-            abort("the agent left");
+        AgentRun agent = agentOf(event.getPlayer());
+        if (agent == null) {
+            return;
         }
+        if (!finished && !agent.done) {
+            abort(agent.name + " left");
+        }
+        // After the check: an abort kicks the other agents, and a done agent that leaves is forgotten quietly.
+        agent.player = null;
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onOutcome(OutcomeEvent event) {
-        SegmentRun current = run;
-        if (current != null && isBot(event.getPlayer())) {
+        SegmentRun current = runOf(event.getPlayer());
+        if (current != null) {
             Outcome outcome = event.outcome();
             current.hit(new SegmentRun.Hit(outcome.kind().name(), outcome.checkId(), outcome.value(),
                     outcome.millis()));
@@ -223,34 +261,33 @@ public final class LineMode implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onWitness(WitnessEvent event) {
-        SegmentRun current = run;
-        if (current != null && isBot(event.getPlayer())) {
+        SegmentRun current = runOf(event.getPlayer());
+        if (current != null) {
             current.witness(event.anticheat() + " " + event.check());
         }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent event) {
-        SegmentRun current = run;
+        SegmentRun current = runOf(event.getPlayer());
         // The server's own corrections ("moved wrongly", "moved too quickly") have no cause.
-        if (current != null && isBot(event.getPlayer())
-                && event.getCause() == PlayerTeleportEvent.TeleportCause.UNKNOWN) {
+        if (current != null && event.getCause() == PlayerTeleportEvent.TeleportCause.UNKNOWN) {
             current.corrected();
         }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onVelocity(PlayerVelocityEvent event) {
-        SegmentRun current = run;
-        if (current != null && isBot(event.getPlayer())) {
+        SegmentRun current = runOf(event.getPlayer());
+        if (current != null) {
             current.velocity();
         }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onDeath(PlayerDeathEvent event) {
-        SegmentRun current = run;
-        if (current != null && isBot(event.getPlayer())) {
+        SegmentRun current = runOf(event.getPlayer());
+        if (current != null) {
             current.end(SegmentRun.End.DIED, System.currentTimeMillis());
         }
     }
@@ -267,8 +304,9 @@ public final class LineMode implements Listener {
 
     @EventHandler
     public void onRespawn(PlayerRespawnEvent event) {
-        if (isBot(event.getPlayer()) && pad != null) {
-            event.setRespawnLocation(pad);
+        AgentRun agent = agentOf(event.getPlayer());
+        if (agent != null && agent.pad != null) {
+            event.setRespawnLocation(agent.pad);
         }
     }
 
@@ -276,31 +314,48 @@ public final class LineMode implements Listener {
         if (finished) {
             return;
         }
-        Player player = bot;
-        if (player == null) {
-            if (System.currentTimeMillis() - startedMillis > settings.joinTimeoutSeconds() * 1000L) {
-                abort("the agent never joined");
+        for (AgentRun agent : agents) {
+            if (agent.done) {
+                continue;
             }
-            return;
+            Player player = agent.player;
+            if (player == null) {
+                long waited = System.currentTimeMillis() - startedMillis;
+                if (!agent.joined && waited > settings.joinTimeoutSeconds() * 1000L) {
+                    abort(agent.name + " never joined");
+                    return;
+                }
+                continue;
+            }
+            tickAgent(agent, player);
+            if (finished) {
+                return;
+            }
         }
-        SegmentRun current = run;
+    }
+
+    /**
+     * Follows one agent through its segment: its start, its triggers, its end.
+     */
+    private void tickAgent(AgentRun agent, Player player) {
+        SegmentRun current = agent.run;
         if (current == null || !player.isOnline() || player.isDead()) {
             return;
         }
         long now = System.currentTimeMillis();
         if (current.end() != null) {
-            next(current.end());
+            next(agent, current.end());
             return;
         }
         Location location = player.getLocation();
         if (!current.isStarted()) {
             // Offsets of the pad (the teleport, standing still) are not the segment's.
             api.takePredictionOffset(player);
-            Location center = pad;
+            Location center = agent.pad;
             if (center != null && horizontal(location, center) > LEFT_PAD) {
                 current.started(now, center.getY());
             } else if (now - current.arrivedMillis() > START_TIMEOUT_MS) {
-                next(SegmentRun.End.NEVER_STARTED);
+                next(agent, SegmentRun.End.NEVER_STARTED);
                 return;
             } else {
                 return;
@@ -308,34 +363,37 @@ public final class LineMode implements Listener {
         }
         current.tick(location.getY(), player.isGliding(), player.isInsideVehicle(),
                 api.exemptions(player), api.takePredictionOffset(player));
-        current.lateral(Math.abs(location.getZ() - (Line.laneZ(style()) + 0.5)));
-        trigger(player, location, current);
-        lastX = location.getX();
+        current.lateral(Math.abs(location.getZ() - (Line.laneZ(agent.style()) + 0.5)));
+        trigger(agent, player, location, current);
+        agent.lastX = location.getX();
         Line.Where where = location.getWorld().equals(world) ? line.locate(location.getX(), location.getZ())
                 : null;
-        if (where == null || where.style() != style() || location.getY() < LOWEST_Y) {
-            next(SegmentRun.End.LEFT_LANE);
-        } else if (where.index() > index) {
-            next(SegmentRun.End.REACHED);
+        if (where == null || where.style() != agent.style() || location.getY() < LOWEST_Y) {
+            next(agent, SegmentRun.End.LEFT_LANE);
+        } else if (where.index() > agent.index) {
+            next(agent, SegmentRun.End.REACHED);
         } else if (now - current.startedMillis() > current.segment().timeoutSeconds() * 1000L) {
-            next(SegmentRun.End.TIMEOUT);
+            next(agent, SegmentRun.End.TIMEOUT);
         }
     }
 
     /**
-     * Stalls the main thread when the lag profile says so, once the agent is on the Line and until the run is over.
+     * Stalls the main thread when the lag profile says so, once an agent is on the Line and until its run is over.
+     * The stall is one for the whole server, so every agent in a segment takes it.
      */
     private void lag() {
-        if (finished || bot == null || pad == null) {
+        if (finished || agents.stream().noneMatch(agent -> agent.pad != null && !agent.done)) {
             return;
         }
         long millis = lag.tick();
         if (millis <= 0L) {
             return;
         }
-        SegmentRun current = run;
-        if (current != null) {
-            current.stalled(millis);
+        for (AgentRun agent : agents) {
+            SegmentRun current = agent.run;
+            if (current != null) {
+                current.stalled(millis);
+            }
         }
         try {
             Thread.sleep(millis);
@@ -353,29 +411,29 @@ public final class LineMode implements Listener {
     /**
      * What the stage does to the player in the middle of a segment, once, when it gets there.
      */
-    private void trigger(Player player, Location location, SegmentRun current) {
-        if (triggered) {
+    private void trigger(AgentRun agent, Player player, Location location, SegmentRun current) {
+        if (agent.triggered) {
             return;
         }
-        double dx = location.getX() - line.segmentStart(index);
+        double dx = location.getX() - line.segmentStart(agent.index);
         switch (current.segment().id()) {
             case "jump-pad" -> {
                 // No upper bound: after a server stall the player can be well past the pad by the next tick.
                 if (dx >= Segments.JUMP_PAD_AT) {
-                    triggered = true;
+                    agent.triggered = true;
                     player.setVelocity(JUMP_PAD);
                 }
             }
             case "mid-teleport" -> {
                 if (dx >= Segments.TELEPORT_AT) {
-                    triggered = true;
+                    agent.triggered = true;
                     player.teleport(location.clone().add(Segments.TELEPORT_BY, 0.0, 0.0));
                     current.teleported();
                 }
             }
             case "hunger" -> {
                 if (dx >= Segments.HUNGER_AT) {
-                    triggered = true;
+                    agent.triggered = true;
                     player.setFoodLevel(6);
                     player.setSaturation(0f);
                 }
@@ -383,32 +441,32 @@ public final class LineMode implements Listener {
             case "slime-launcher" -> {
                 if (dx >= Segments.LAUNCHER_FROM + 1.0 && dx < Segments.LAUNCHER_TO + 0.7
                         && location.getY() - Line.GROUND_Y < LAUNCH_MAX_HEIGHT) {
-                    triggered = true;
-                    pulse(current.segment());
+                    agent.triggered = true;
+                    pulse(agent, current.segment());
                 }
             }
             case "piston-shove" -> {
                 if (dx >= Segments.SHOVE_FROM) {
-                    triggered = true;
-                    pulse(current.segment());
+                    agent.triggered = true;
+                    pulse(agent, current.segment());
                 }
             }
-            case "arrows", "wind-charges" -> fire(location, current);
+            case "arrows", "wind-charges" -> fire(agent, location, current);
             case "minecart" -> {
                 if (player.getVehicle() instanceof Minecart cart && cart.getVelocity().lengthSquared() < 1.0E-4) {
-                    triggered = true;
+                    agent.triggered = true;
                     cart.setVelocity(MINECART_KICK);
                 }
             }
             case "tnt" -> {
                 if (dx >= Segments.TNT_AT) {
-                    triggered = true;
+                    agent.triggered = true;
                     Location at = new Location(location.getWorld(), location.getX() + TNT_AHEAD,
-                            Line.GROUND_Y + TNT_HEIGHT, Line.laneZ(style()) + 0.5 - TNT_NORTH);
+                            Line.GROUND_Y + TNT_HEIGHT, Line.laneZ(agent.style()) + 0.5 - TNT_NORTH);
                     location.getWorld().spawn(at, TNTPrimed.class, tnt -> tnt.setFuseTicks(1));
                 }
             }
-            default -> triggered = true;
+            default -> agent.triggered = true;
         }
     }
 
@@ -416,22 +474,23 @@ public final class LineMode implements Listener {
      * Fires each dispenser of the segment as the player comes level with it, until one has hit (the segment's
      * evidence is there): one hit proves the push, more would only hurt.
      */
-    private void fire(Location location, SegmentRun current) {
+    private void fire(AgentRun agent, Location location, SegmentRun current) {
         LineBuilder lineBuilder = builder;
         boolean hit = current.segment().evidence() == Evidence.VELOCITY ? current.velocityReceived()
                 : current.lateral() >= current.segment().amount();
         if (lineBuilder == null || hit) {
-            triggered = hit;
+            agent.triggered = hit;
             return;
         }
-        int x0 = line.segmentStart(index);
-        double speed = Double.isNaN(lastX) ? 0.0 : Math.max(0.0, location.getX() - lastX);
+        int x0 = line.segmentStart(agent.index);
+        int z = Line.laneZ(agent.style());
+        double speed = Double.isNaN(agent.lastX) ? 0.0 : Math.max(0.0, location.getX() - agent.lastX);
         double ahead = location.getX() + DISPENSER_LEAD_TICKS * speed;
         for (int dx = Segments.DISPENSERS_FROM; dx <= Segments.DISPENSERS_TO; dx++) {
             int bit = 1 << dx;
-            if ((dispensed & bit) == 0 && ahead >= x0 + dx + 0.5) {
-                dispensed |= bit;
-                lineBuilder.dispense(x0, Line.laneZ(style()), dx);
+            if ((agent.dispensed & bit) == 0 && ahead >= x0 + dx + 0.5) {
+                agent.dispensed |= bit;
+                lineBuilder.dispense(x0, z, dx);
             }
         }
     }
@@ -439,100 +498,114 @@ public final class LineMode implements Listener {
     /**
      * Powers the pistons of a segment for a moment.
      */
-    private void pulse(Segment segment) {
+    private void pulse(AgentRun agent, Segment segment) {
         LineBuilder lineBuilder = builder;
         if (lineBuilder == null) {
             return;
         }
-        int x = line.segmentStart(index);
-        int z = Line.laneZ(style());
+        int x = line.segmentStart(agent.index);
+        int z = Line.laneZ(agent.style());
         lineBuilder.power(segment, x, z, true);
         plugin.getServer().getScheduler().runTaskLater(plugin, () -> lineBuilder.power(segment, x, z, false),
                 PISTON_PULSE_TICKS);
     }
 
     /**
-     * Ends the current segment, judges it and moves the agent to the next pad (or the next pass).
+     * Ends the agent's current segment, judges it and moves the agent to the next pad (or the next pass, or the end
+     * of its passes).
      */
-    private void next(SegmentRun.End how) {
-        SegmentRun current = run;
+    private void next(AgentRun agent, SegmentRun.End how) {
+        SegmentRun current = agent.run;
         if (current == null) {
             return;
         }
         long now = System.currentTimeMillis();
         current.end(how, now);
-        record(current);
-        run = null;
+        record(agent, current);
+        agent.run = null;
         if (current.segment().evidence() == Evidence.CANARY && !current.canaryFlagged()) {
             abort(SegmentRun.CANARY_CHECK + " did not flag the canary: AntiCheat is not running as it should, so"
                     + " no verdict of this run would mean anything");
             return;
         }
         do {
-            index++;
-        } while (index < line.size() && !settings.plays(line.segment(index)));
-        if (index >= line.size()) {
-            index = 0;
-            pass++;
-            if (pass >= settings.passes().size()) {
-                complete();
+            agent.index++;
+        } while (agent.index < line.size() && !settings.plays(line.segment(agent.index)));
+        if (agent.index >= line.size()) {
+            agent.index = 0;
+            agent.pass++;
+            if (agent.pass >= agent.passes.size()) {
+                // Set before the kick: the kick fires the quit, which must not count as a leave.
+                agent.done = true;
+                Player player = agent.player;
+                if (player != null && player.isOnline()) {
+                    player.kick(Component.text("line finished"));
+                }
+                logger.info("[Line] {} played all its passes", agent.name);
+                if (agents.stream().allMatch(other -> other.done)) {
+                    complete();
+                }
                 return;
             }
         }
-        arrive();
+        arrive(agent);
     }
 
-    private void record(SegmentRun current) {
+    private void record(AgentRun agent, SegmentRun current) {
         current.judge();
         runs.add(current);
         String text = String.format(Locale.ROOT, "%s/%s %s%s", current.style().id(), current.segment().id(),
                 current.verdict(), current.reasons().isEmpty() ? "" : ": " + String.join("; ", current.reasons()));
-        logger.info("[Line] {}", text);
-        Player player = bot;
+        // The agent's name tells the agents apart in the log, and only when there is more than one of them.
+        String prefix = agents.size() > 1 ? agent.name + " " : "";
+        logger.info("[Line] {}{}", prefix, text);
+        Player player = agent.player;
         if (player != null && player.isOnline()) {
             api.note(player, "line", text);
         }
     }
 
     /**
-     * Puts the agent on the pad before segment {@link #index} of pass {@link #pass}, ready for it.
+     * Puts the agent on the pad before its segment, ready for it.
      */
-    private void arrive() {
-        Player player = bot;
+    private void arrive(AgentRun agent) {
+        Player player = agent.player;
         World lineWorld = world;
-        if (player == null || lineWorld == null) {
+        if (finished || player == null || lineWorld == null) {
             return;
         }
-        Style style = style();
-        Segment segment = line.segment(index);
-        cleanUp(player, lineWorld);
-        set(segment, lineWorld, line.segmentStart(index), Line.laneZ(style));
-        double[] center = line.padCenter(index, style);
+        Style style = agent.style();
+        Segment segment = line.segment(agent.index);
+        cleanUp(agent, player, lineWorld);
+        set(segment, lineWorld, line.segmentStart(agent.index), Line.laneZ(style));
+        double[] center = line.padCenter(agent.index, style);
         Location location = new Location(lineWorld, center[0], center[1], center[2], segment.yaw(style),
                 segment.pitch());
-        pad = location;
+        agent.pad = location;
         player.teleport(location);
         prepare(player, segment);
-        triggered = false;
-        dispensed = 0;
-        lastX = Double.NaN;
-        run = new SegmentRun(style, segment, System.currentTimeMillis());
-        if (index == 0) {
+        agent.triggered = false;
+        agent.dispensed = 0;
+        agent.lastX = Double.NaN;
+        agent.run = new SegmentRun(style, segment, System.currentTimeMillis());
+        if (agent.index == 0) {
             api.note(player, AntiCheatApi.NOTE_ZONE, "line/" + style.id());
         }
         api.note(player, AntiCheatApi.NOTE_STATION, "line/" + style.id() + "/" + segment.id());
     }
 
     /**
-     * Removes what the last segment left: boats, minecarts, zombies, arrows, a vehicle under the player.
+     * Removes what the agent's last segment left in its lane: boats, minecarts, zombies, arrows, a vehicle under the
+     * player. Only the lane of the segment about to start: another agent's lane holds another agent's vehicles.
      */
-    private void cleanUp(Player player, World lineWorld) {
+    private void cleanUp(AgentRun agent, Player player, World lineWorld) {
         if (player.isInsideVehicle()) {
             player.leaveVehicle();
         }
-        BoundingBox all = new BoundingBox(0, Line.GROUND_Y - 30, -Line.LANE_SPACING, line.end(),
-                Line.GROUND_Y + 40, Style.values().length * Line.LANE_SPACING);
-        for (Entity entity : lineWorld.getNearbyEntities(all, entity -> !(entity instanceof Player))) {
+        double z = Line.laneZ(agent.style());
+        BoundingBox lane = new BoundingBox(0, Line.GROUND_Y - 30, z - Line.LANE_SPACING / 2.0, line.end(),
+                Line.GROUND_Y + 40, z + Line.LANE_SPACING / 2.0);
+        for (Entity entity : lineWorld.getNearbyEntities(lane, entity -> !(entity instanceof Player))) {
             entity.remove();
         }
     }
@@ -619,17 +692,22 @@ public final class LineMode implements Listener {
         }
     }
 
+    /**
+     * Every agent played its passes.
+     */
     private void complete() {
         finish(null);
     }
 
     private void abort(String reason) {
         logger.error("[Line] Aborted: {}", reason);
-        SegmentRun current = run;
-        if (current != null) {
-            current.end(SegmentRun.End.ABORTED, System.currentTimeMillis());
-            record(current);
-            run = null;
+        for (AgentRun agent : agents) {
+            SegmentRun current = agent.run;
+            if (current != null) {
+                current.end(SegmentRun.End.ABORTED, System.currentTimeMillis());
+                record(agent, current);
+                agent.run = null;
+            }
         }
         finish(reason);
     }
@@ -640,11 +718,16 @@ public final class LineMode implements Listener {
         }
         finished = true;
         boolean grim = plugin.getServer().getPluginManager().getPlugin("GrimAC") != null;
-        results.write(new LineResults.Run(startedMillis, System.currentTimeMillis(), aborted, settings.bot(),
-                settings.passes(), line.size(), trace, grim, lag, runs));
-        Player player = bot;
-        if (player != null && player.isOnline()) {
-            player.kick(Component.text(aborted == null ? "line finished" : "line aborted: " + aborted));
+        List<LineResults.Agent> reported = agents.stream()
+                .map(agent -> new LineResults.Agent(agent.name, agent.passes, agent.trace, agent.joined))
+                .toList();
+        results.write(new LineResults.Run(startedMillis, System.currentTimeMillis(), aborted, reported,
+                settings.passes(), line.size(), grim, lag, runs, api.profile()));
+        for (AgentRun agent : agents) {
+            Player player = agent.player;
+            if (player != null && player.isOnline()) {
+                player.kick(Component.text(aborted == null ? "line finished" : "line aborted: " + aborted));
+            }
         }
         if (settings.shutdown()) {
             logger.info("[Line] Stopping the server");
