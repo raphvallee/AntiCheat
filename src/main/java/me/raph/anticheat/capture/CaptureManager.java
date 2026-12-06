@@ -252,7 +252,7 @@ public final class CaptureManager implements PlayerDataManager.JoinHook {
             return false;
         }
         PlayerData data = dataManager.get(player);
-        if (data != null && data.server() instanceof BukkitServerView view && view.sink() == recording) {
+        if (data != null && data.server() instanceof BukkitServerView view && view.isSink(recording)) {
             view.setSink(null);
         }
         recording.end("stopped");
@@ -523,7 +523,7 @@ public final class CaptureManager implements PlayerDataManager.JoinHook {
             return true;
         }
         PlayerData data = dataManager.get(player);
-        if (data != null && data.server() instanceof BukkitServerView view && view.sink() == buffer) {
+        if (data != null && data.server() instanceof BukkitServerView view && view.isSink(buffer)) {
             view.setSink(null);
         }
         buffer.end("unwatched");

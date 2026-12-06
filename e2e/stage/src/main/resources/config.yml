@@ -6,7 +6,7 @@ mode: proving-ground
 
 # Server profile applied to AntiCheat's config.yml at startup (line mode always applies "line"):
 #   proving-ground: session recording on (consent dialog), setbacks off, every punishment removed.
-#   line: the same, plus the agent in capture.bots and capture.keep-bot-sessions on.
+#   line: the same, plus the agents in capture.bots and capture.keep-bot-sessions on.
 #   none: leave AntiCheat's config alone.
 profile: proving-ground
 
@@ -17,8 +17,9 @@ world: proving_ground
 line:
   # Created and built at every start.
   world: line
-  # The agent's player name.
-  bot: LineBot1
+  # How many agents play at once (LineBot1, LineBot2, ...), each its own share of the passes in its own lanes. The
+  # system property line.clients overrides it (the launcher sets it). At most one per distinct style.
+  clients: 1
   # One pass per input style, in order. The system property line.passes (comma separated) overrides it.
   passes: [walk, sprint, sprint-jump, sneak, jump-spam, diagonal, auto-jump, toggle-sprint]
   # Segment ids to play, every one when empty (the canary always plays). The system property line.only overrides it.

@@ -10,12 +10,13 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
  * The Proving Ground stage (docs/false-positive-testing.md, module 3): a test-only plugin that applies the test
  * server profile to AntiCheat, builds the test map, runs the zone checklists and shows every flag to the tester who
- * caused it. In {@code line} mode it runs The Line for the client agent instead (section 4.4). Never install it on
+ * caused it. In {@code line} mode it runs The Line for the client agents instead (section 4.4). Never install it on
  * a real server: it rewrites AntiCheat's config and replaces inventories.
  */
 public final class StagePlugin extends JavaPlugin {
@@ -42,10 +43,10 @@ public final class StagePlugin extends JavaPlugin {
             getSLF4JLogger().error("AntiCheat is not loaded: the profile is not applied");
             return;
         }
-        String profile = mode().equals(MODE_LINE) ? Profile.LINE
-                : getConfig().getString("profile", Profile.PROVING_GROUND);
-        Profile.apply(profile, getConfig().getString("line.bot", LineSettings.DEFAULT_BOT),
-                getDataFolder().getParentFile(), antiCheat, getSLF4JLogger());
+        boolean line = mode().equals(MODE_LINE);
+        String profile = line ? Profile.LINE : getConfig().getString("profile", Profile.PROVING_GROUND);
+        List<String> bots = line ? LineSettings.read(getConfig(), getSLF4JLogger()).bots() : List.of();
+        Profile.apply(profile, bots, getDataFolder().getParentFile(), antiCheat, getSLF4JLogger());
     }
 
     @Override

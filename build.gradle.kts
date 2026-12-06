@@ -153,6 +153,32 @@ tasks {
         classpath = sourceSets["test"].runtimeClasspath
         mainClass = "me.raph.anticheat.replay.LineFidelity"
     }
+    // ./gradlew lineCompare [--args="[line.jfr] [compare.txt]"]: AntiCheat against Grim, from a Line run with both
+    register<JavaExec>("lineCompare") {
+        group = "anticheat"
+        description = "Compares the CPU AntiCheat and Grim took in the last Line run (-PwithGrim -Pline.jfr)"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.LineCompare"
+    }
+    // ./gradlew replayBench --args="<trace> [--players 1,10,50] [--rounds 3] [--warmup 5]": what the pipeline costs
+    // per player and tick, replaying one trace as many players. -Pbench.jfr records it into build/bench.jfr.
+    register<JavaExec>("replayBench") {
+        group = "anticheat"
+        description = "Replays one trace as many players and reports the main thread cost per player and tick"
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass = "me.raph.anticheat.replay.ReplayBench"
+        maxHeapSize = "6g"
+        val jfr = providers.gradleProperty("bench.jfr").map { it != "false" }.orElse(false)
+        val recording = layout.buildDirectory.file("bench.jfr")
+        jvmArgumentProviders.add(CommandLineArgumentProvider {
+            if (jfr.get()) {
+                listOf("-XX:StartFlightRecording=filename=${recording.get().asFile.absolutePath},"
+                        + "settings=profile,dumponexit=true")
+            } else {
+                emptyList()
+            }
+        })
+    }
     register<JavaExec>("corpusPromote") {
         group = "anticheat"
         description = "Copies a kept trace into the regression corpus, pseudonymised"

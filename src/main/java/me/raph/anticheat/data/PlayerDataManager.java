@@ -88,6 +88,7 @@ public final class PlayerDataManager {
         PlayerConnection connection = connections.attach(player);
         connection.setEntityId(player.getEntityId());
         BukkitServerView server = new BukkitServerView();
+        server.setProfiler(profiler);
         // Before the data exists, so a recording starts with the join itself.
         server.setSink(joinHook.sinkFor(player));
         server.step(Step.JOIN);

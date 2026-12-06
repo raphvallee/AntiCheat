@@ -96,6 +96,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
         plugins.registerEvents(new ExemptionListener(dataManager), this);
         plugins.registerEvents(new TransactionListener(dataManager), this);
         plugins.registerEvents(new ConsentListener(capture, config::get, getSLF4JLogger()), this);
+        plugins.registerEvents(new TagReloadListener(), this);
         packetListeners.add(PacketEvents.getAPI().getEventManager().registerListener(
                 new PacketLimiterListener(this, connections, config::get, player -> {
                     PlayerData data = dataManager.get(player);
@@ -141,7 +142,7 @@ public final class AntiCheatPlugin extends JavaPlugin {
             packetInputs.tick();
             long drained = profiler.end(Profiler.DRAIN, begin);
             dataManager.tick();
-            profiler.serverTick(begin, profiler.end(Profiler.TICK, drained));
+            profiler.serverTick(begin, profiler.end(Profiler.TICK, drained), dataManager.size());
         }, 1L, 1L);
         getServer().getScheduler().runTaskTimer(this, () -> {
             dataManager.secondTick();

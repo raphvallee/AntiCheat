@@ -2,10 +2,7 @@ package me.raph.anticheat.util;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.Tag;
 import org.bukkit.World;
-import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.util.BoundingBox;
 
@@ -91,33 +88,34 @@ public final class LocationUtil {
                         && overlaps(bz, z - half - BODY_EXPAND, z + half + BODY_EXPAND);
 
                 for (int by = feetY; by <= bodyMaxY; by++) {
-                    Block block = world.getBlockAt(bx, by, bz);
-                    Material type = block.getType();
-                    if (type.isAir()) {
+                    Material type = world.getType(bx, by, bz);
+                    // Cached with the other kinds, so the scan never calls Material.isAir() per block.
+                    int kinds = BlockKinds.flags(type);
+                    if (BlockKinds.has(kinds, BlockKinds.AIR)) {
                         continue;
                     }
                     // When standing on a slab or bed the feet row is also the lowest body row.
                     boolean feetRow = by == feetY;
                     boolean inBody = by >= bodyMinY;
 
-                    if (Tag.STAIRS.isTagged(type) || Tag.SLABS.isTagged(type)) {
+                    if (BlockKinds.has(kinds, BlockKinds.STEP)) {
                         step = true;
                     }
                     if (feetRow && underFeet) {
-                        ice |= Tag.ICE.isTagged(type);
-                        soulSand |= type == Material.SOUL_SAND || type == Material.SOUL_SOIL;
-                        bounce |= type == Material.SLIME_BLOCK || Tag.BEDS.isTagged(type);
+                        ice |= BlockKinds.has(kinds, BlockKinds.ICE);
+                        soulSand |= BlockKinds.has(kinds, BlockKinds.SOUL);
+                        bounce |= BlockKinds.has(kinds, BlockKinds.BOUNCE);
                     }
                     if (!nearBody) {
                         continue;
                     }
-                    if (inBody && isLiquid(block, type)) {
+                    if (inBody && isLiquid(world, bx, by, bz, kinds)) {
                         liquid = true;
                     }
-                    if ((inBody || underFeet) && Tag.CLIMBABLE.isTagged(type)) {
+                    if ((inBody || underFeet) && BlockKinds.has(kinds, BlockKinds.CLIMBABLE)) {
                         climbable = true;
                     }
-                    if ((inBody || underFeet) && isWeb(type)) {
+                    if ((inBody || underFeet) && BlockKinds.has(kinds, BlockKinds.WEB)) {
                         web = true;
                     }
                 }
@@ -126,19 +124,15 @@ public final class LocationUtil {
         return new Surroundings(ice, soulSand, step, liquid, climbable, web, bounce);
     }
 
-    private static boolean isLiquid(Block block, Material type) {
-        if (type == Material.WATER || type == Material.LAVA || type == Material.BUBBLE_COLUMN
-                || type == Material.KELP || type == Material.KELP_PLANT
-                || type == Material.SEAGRASS || type == Material.TALL_SEAGRASS) {
+    /**
+     * Is the block a liquid: a liquid material, or a waterlogged block. Waterlogging is a block state, so the block
+     * data is read only when the material is not a liquid already.
+     */
+    private static boolean isLiquid(World world, int x, int y, int z, int kinds) {
+        if (BlockKinds.has(kinds, BlockKinds.LIQUID)) {
             return true;
         }
-        BlockData data = block.getBlockData();
-        return data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged();
-    }
-
-    private static boolean isWeb(Material type) {
-        return type == Material.COBWEB || type == Material.POWDER_SNOW
-                || type == Material.SWEET_BERRY_BUSH || type == Material.HONEY_BLOCK;
+        return world.getBlockData(x, y, z) instanceof Waterlogged waterlogged && waterlogged.isWaterlogged();
     }
 
     /**

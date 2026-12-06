@@ -12,7 +12,8 @@ import java.util.TreeMap;
  * @param inputs        packets and integration updates processed on the main thread
  * @param ticks         the anticheat's main thread work per server tick (the drain, then the tick)
  * @param sections      parts of the pipeline by name: {@link #CAPTURE_CLIENT} and {@link #CAPTURE_SERVER} (Netty
- *                      threads), {@link #DRAIN} and {@link #TICK} (main thread)
+ *                      threads), {@link #DRAIN} and {@link #TICK} (main thread), and within those two,
+ *                      {@link #SERVER_READS} and {@link #RECORD}
  * @param checks        every check call by check id, on the main thread; part of {@code drain} and {@code tick}
  */
 public record PerformanceProfile(long startedMillis, long elapsedMillis, long inputs, Ticks ticks,
@@ -34,6 +35,15 @@ public record PerformanceProfile(long startedMillis, long elapsedMillis, long in
      * The tick after the drain: live exemptions and tick checks.
      */
     public static final String TICK = "tick";
+    /**
+     * Reads of the server (Bukkit) through ServerView, on the main thread; part of drain and tick.
+     */
+    public static final String SERVER_READS = "server-reads";
+    /**
+     * Writing the player's trace (Flight Recorder or rolling buffer), on the main thread; part of drain and tick.
+     * Zero for players nobody records. Includes the server reads a rolling buffer makes for its keyframes.
+     */
+    public static final String RECORD = "record";
     /**
      * Length of a server tick at 20 TPS.
      */
@@ -68,9 +78,13 @@ public record PerformanceProfile(long startedMillis, long elapsedMillis, long in
 
     /**
      * The anticheat's main thread time per server tick. Percentiles are nearest rank.
+     *
+     * @param playerTicks    the players online at each tick, summed over the ticks
+     * @param perPlayerNanos main thread time per player and tick: every tick's time over {@code playerTicks}, so
+     *                       it stays right when players join and leave during the profile
      */
     public record Ticks(long count, long meanNanos, long p50Nanos, long p95Nanos, long p99Nanos, long p999Nanos,
-                        long maxNanos) {
+                        long maxNanos, long playerTicks, long perPlayerNanos) {
 
         /**
          * Share of a 50 ms tick the anticheat takes on average.

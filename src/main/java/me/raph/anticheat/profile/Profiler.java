@@ -27,6 +27,8 @@ public final class Profiler {
     public static final String CAPTURE_SERVER = PerformanceProfile.CAPTURE_SERVER;
     public static final String DRAIN = PerformanceProfile.DRAIN;
     public static final String TICK = PerformanceProfile.TICK;
+    public static final String SERVER_READS = PerformanceProfile.SERVER_READS;
+    public static final String RECORD = PerformanceProfile.RECORD;
 
     /**
      * Never started: what a {@code PlayerData} measures with until the plugin gives it its own.
@@ -108,13 +110,14 @@ public final class Profiler {
     }
 
     /**
-     * The anticheat's main thread work of one server tick, from {@code begin} to {@code end}. Main thread only.
+     * The anticheat's main thread work of one server tick, from {@code begin} to {@code end}, with {@code players}
+     * players online. Main thread only.
      */
-    public void serverTick(long begin, long end) {
+    public void serverTick(long begin, long end, int players) {
         if (begin == OFF || end == OFF) {
             return;
         }
-        state.tick(end - begin);
+        state.tick(end - begin, players);
     }
 
     /**
@@ -140,14 +143,16 @@ public final class Profiler {
         private long tickCount;
         private long tickTotal;
         private long tickMax;
+        private long playerTicks;
 
         Timing timing(Map<String, Timing> map, String key) {
             Timing timing = map.get(key);
             return timing != null ? timing : map.computeIfAbsent(key, ignored -> new Timing());
         }
 
-        void tick(long nanos) {
+        void tick(long nanos, int players) {
             tickCount++;
+            playerTicks += Math.max(0, players);
             tickTotal += nanos;
             tickMax = Math.max(tickMax, nanos);
             if (sampled == MAX_TICK_SAMPLES) {
@@ -164,7 +169,8 @@ public final class Profiler {
             Arrays.sort(sorted);
             PerformanceProfile.Ticks tickStats = new PerformanceProfile.Ticks(tickCount,
                     tickCount == 0 ? 0L : tickTotal / tickCount, percentile(sorted, 0.50),
-                    percentile(sorted, 0.95), percentile(sorted, 0.99), percentile(sorted, 0.999), tickMax);
+                    percentile(sorted, 0.95), percentile(sorted, 0.99), percentile(sorted, 0.999), tickMax,
+                    playerTicks, playerTicks == 0 ? 0L : tickTotal / playerTicks);
             return new PerformanceProfile(startedMillis, (System.nanoTime() - startedNanos) / 1_000_000L,
                     inputs.sum(), tickStats, timings(sections), timings(checks));
         }

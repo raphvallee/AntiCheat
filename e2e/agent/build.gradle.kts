@@ -24,6 +24,20 @@ java {
 // when -Pline.network=lan|average|poor is set (see e2e/proxy).
 val lineAddress = if (providers.gradleProperty("line.network").isPresent) "127.0.0.1:25568" else "127.0.0.1:25567"
 
+// How many clients play at once (-Pline.clients=N, default 1): LineBot1 .. LineBotN, never more than passes. The
+// passes are the distinct, trimmed, non-blank items of -Pline.passes (8 when it is absent or blank), as the server
+// counts them.
+val linePassCount: Int = providers.gradleProperty("line.passes").orNull?.takeIf { it.isNotBlank() }?.let { value ->
+    value.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct().ifEmpty {
+        throw GradleException("line.passes must name at least one pass, not '$value'")
+    }.size
+} ?: 8
+val lineClients: Int = providers.gradleProperty("line.clients").orNull?.let { requested ->
+    val clients = requested.toLongOrNull()?.takeIf { it >= 1 }
+        ?: throw GradleException("line.clients must be a whole number of 1 or more, not '$requested'")
+    minOf(clients, linePassCount.toLong()).toInt()
+} ?: 1
+
 loom {
     runs {
         // ./gradlew -p e2e :agent:runLineClient: a client that joins the Line server and plays it to the end.
@@ -34,13 +48,29 @@ loom {
             programArgs("--quickPlayMultiplayer", lineAddress, "--username", "LineBot1")
             vmArgs("-Dline.server=$lineAddress", "-Dline.join-timeout-seconds=600")
         }
+        // -Pline.clients=N: lineClient2 .. lineClientN play as LineBot2 .. LineBotN, each in its own run folder.
+        for (k in 2..lineClients) {
+            register("lineClient$k") {
+                client()
+                configName = "Line client $k"
+                runDir = "run/line-client-$k"
+                programArgs("--quickPlayMultiplayer", lineAddress, "--username", "LineBot$k")
+                vmArgs("-Dline.server=$lineAddress", "-Dline.join-timeout-seconds=600")
+            }
+        }
     }
 }
 
 tasks {
-    matching { it.name == "runLineClient" }.configureEach {
+    // The run folder of each client task: runLineClient plays LineBot1 in run/line-client, runLineClient<k> plays
+    // LineBot<k> in run/line-client-<k>. Looked up here, so doFirst only works with a File.
+    val clientDirectories = (1..lineClients).associate { k ->
+        val folder = if (k == 1) "run/line-client" else "run/line-client-$k"
+        (if (k == 1) "runLineClient" else "runLineClient$k") to folder
+    }
+    matching { it.name in clientDirectories }.configureEach {
         group = "line"
-        val directory = layout.projectDirectory.dir("run/line-client").asFile
+        val directory = layout.projectDirectory.dir(clientDirectories.getValue(name)).asFile
         doFirst {
             // First run only: no screen between the launch and the server (onboarding, multiplayer warning,
             // tutorial), no pause when the window loses focus, a small world view and no sound. 5023 is the data

@@ -5,6 +5,9 @@ inputs:
   passes:
     description: Comma separated pass styles
     required: true
+  clients:
+    description: How many clients play at once, each its own passes (at most one per pass)
+    default: "1"
   only:
     description: Comma separated segment ids to play, empty for all
     default: ""
@@ -46,13 +49,16 @@ runs:
       env:
         LIBGL_ALWAYS_SOFTWARE: "1"
         PASSES: ${{ inputs.passes }}
+        CLIENTS: ${{ inputs.clients }}
         ONLY: ${{ inputs.only }}
         NETWORK: ${{ inputs.network }}
         LAG: ${{ inputs.lag }}
         GRIM: ${{ inputs.grim }}
         JFR: ${{ inputs.jfr }}
       run: |
-        args=(-p e2e line --console=plain "-Pline.passes=$PASSES" "-Pline.lag=$LAG")
+        args=(-p e2e line --console=plain "-Pline.passes=$PASSES" "-Pline.lag=$LAG" "-Pline.clients=$CLIENTS")
+        # Each client, the server and the proxy hold a worker for the whole run, so clients + 3 (default: CPU count).
+        args+=("--max-workers=$((CLIENTS + 3))")
         if [ -n "$ONLY" ]; then args+=("-Pline.only=$ONLY"); fi
         if [ "$NETWORK" != "direct" ]; then args+=("-Pline.network=$NETWORK"); fi
         if [ "$GRIM" = "true" ]; then args+=(-PwithGrim); fi
@@ -71,3 +77,4 @@ runs:
           e2e/stage/run/line/logs/latest.log
           e2e/stage/run/line/line.jfr
           e2e/agent/run/line-client/logs/latest.log
+          e2e/agent/run/line-client-*/logs/latest.log

@@ -41,17 +41,28 @@ final class LineResults {
                                                       .serializeSpecialFloatingPointValues().create();
 
     /**
+     * One agent of a run.
+     *
+     * @param name   the agent's player name
+     * @param passes the passes it played, in order
+     * @param trace  where its trace is kept, {@code null} when it was not recorded
+     * @param joined whether it joined the run
+     */
+    record Agent(String name, List<Style> passes, @Nullable Path trace, boolean joined) {
+    }
+
+    /**
      * One run.
      *
-     * @param aborted why the run stopped early, {@code null} when it went through every pass
-     * @param trace   where the agent's trace is kept, {@code null} when it was not recorded
+     * @param aborted why the run stopped early, {@code null} when every agent went through its passes
+     * @param agents  the agents, in agent order
+     * @param passes  every pass of the run, in order (the columns of the report's grid)
      * @param grim    whether Grim was on the server (its offset is then a validity oracle)
      * @param lag     the server lag the stage injected, with its seed and what it did
-     * @param profile what AntiCheat cost from the agent's join to the end, {@code null} when the agent never joined
+     * @param profile what AntiCheat cost from the first join to the end, {@code null} when no agent joined
      */
-    record Run(long startedMillis, long endedMillis, @Nullable String aborted, String bot, List<Style> passes,
-               int segments, @Nullable Path trace, boolean grim, LineLag lag, List<SegmentRun> runs,
-               @Nullable PerformanceProfile profile) {
+    record Run(long startedMillis, long endedMillis, @Nullable String aborted, List<Agent> agents, List<Style> passes,
+               int segments, boolean grim, LineLag lag, List<SegmentRun> runs, @Nullable PerformanceProfile profile) {
     }
 
     private final Path folder;
@@ -94,12 +105,13 @@ final class LineResults {
         root.addProperty("ended", Instant.ofEpochMilli(run.endedMillis()).toString());
         root.addProperty("complete", run.aborted() == null);
         root.addProperty("aborted", run.aborted());
-        root.addProperty("bot", run.bot());
+        JsonArray agents = new JsonArray();
+        run.agents().forEach(agent -> agents.add(json(agent)));
+        root.add("agents", agents);
         JsonArray passes = new JsonArray();
         run.passes().forEach(style -> passes.add(style.id()));
         root.add("passes", passes);
         root.addProperty("segmentsPerPass", run.segments());
-        root.addProperty("trace", run.trace() == null ? null : run.trace().toAbsolutePath().toString());
         root.addProperty("grim", run.grim());
         JsonObject lag = new JsonObject();
         lag.addProperty("profile", run.lag().profile().id());
@@ -111,12 +123,28 @@ final class LineResults {
         counts(run.runs()).forEach((verdict, count) -> summary.addProperty(verdict.name(), count));
         root.add("summary", summary);
         root.add("performance", run.profile() == null ? null : json(run.profile()));
+        Map<Style, String> owners = new EnumMap<>(Style.class);
+        run.agents().forEach(agent -> agent.passes().forEach(style -> owners.put(style, agent.name())));
         JsonArray segments = new JsonArray();
         for (SegmentRun segment : run.runs()) {
-            segments.add(json(segment));
+            segments.add(json(segment, owners));
         }
         root.add("segments", segments);
         return root;
+    }
+
+    /**
+     * One agent: its name, its passes, where its trace is kept and whether it joined.
+     */
+    private static JsonObject json(Agent agent) {
+        JsonObject object = new JsonObject();
+        object.addProperty("name", agent.name());
+        JsonArray passes = new JsonArray();
+        agent.passes().forEach(style -> passes.add(style.id()));
+        object.add("passes", passes);
+        object.addProperty("trace", agent.trace() == null ? null : agent.trace().toAbsolutePath().toString());
+        object.addProperty("joined", agent.joined());
+        return object;
     }
 
     /**
@@ -124,6 +152,7 @@ final class LineResults {
      */
     private static JsonObject json(PerformanceProfile profile) {
         JsonObject object = new JsonObject();
+        object.addProperty("startedMillis", profile.startedMillis());
         object.addProperty("elapsedMillis", profile.elapsedMillis());
         object.addProperty("inputs", profile.inputs());
         PerformanceProfile.Ticks ticks = profile.ticks();
@@ -136,6 +165,8 @@ final class LineResults {
         tick.addProperty("p999Nanos", ticks.p999Nanos());
         tick.addProperty("maxNanos", ticks.maxNanos());
         tick.addProperty("budgetShare", ticks.budgetShare());
+        tick.addProperty("playerTicks", ticks.playerTicks());
+        tick.addProperty("perPlayerNanos", ticks.perPlayerNanos());
         object.add("ticks", tick);
         object.add("sections", json(profile.sections()));
         object.add("checks", json(profile.checks()));
@@ -155,8 +186,9 @@ final class LineResults {
         return object;
     }
 
-    private static JsonObject json(SegmentRun run) {
+    private static JsonObject json(SegmentRun run, Map<Style, String> owners) {
         JsonObject object = new JsonObject();
+        object.addProperty("agent", owners.get(run.style()));
         object.addProperty("pass", run.style().id());
         object.addProperty("segment", run.segment().id());
         object.addProperty("group", run.segment().group());
@@ -209,9 +241,11 @@ final class LineResults {
      * Summary, then every segment that did not pass, then the grid (one letter per pass and segment).
      */
     static String report(Run run) {
+        List<String> names = run.agents().stream().map(Agent::name).toList();
         StringBuilder out = new StringBuilder();
         out.append("The Line, ").append(Instant.ofEpochMilli(run.startedMillis())).append(", ")
-           .append((run.endedMillis() - run.startedMillis()) / 1000L).append(" s, agent ").append(run.bot())
+           .append((run.endedMillis() - run.startedMillis()) / 1000L).append(" s, ")
+           .append(names.size() == 1 ? "agent " : "agents ").append(String.join(", ", names))
            .append(run.grim() ? ", with Grim" : ", without Grim").append('\n');
         if (run.lag().profile() != LineLag.Profile.NONE) {
             out.append("Server lag: ").append(run.lag().profile().id()).append(" (seed ").append(run.lag().seed())
@@ -222,8 +256,11 @@ final class LineResults {
             out.append("ABORTED: ").append(run.aborted()).append('\n');
         }
         out.append(counts(run.runs())).append('\n');
-        if (run.trace() != null) {
-            out.append("Trace: ").append(run.trace().toAbsolutePath()).append('\n');
+        for (Agent agent : run.agents()) {
+            if (agent.trace() != null) {
+                out.append(names.size() == 1 ? "Trace: " : "Trace of " + agent.name() + ": ")
+                   .append(agent.trace().toAbsolutePath()).append('\n');
+            }
         }
         out.append('\n');
         for (SegmentRun segment : run.runs()) {
@@ -277,11 +314,19 @@ final class LineResults {
                 millis(ticks.meanNanos()), millis(ticks.p50Nanos()), millis(ticks.p95Nanos()),
                 millis(ticks.p99Nanos()), millis(ticks.p999Nanos()), millis(ticks.maxNanos()),
                 ticks.budgetShare() * 100.0));
+        out.append(String.format(Locale.ROOT, "Main thread per player and tick: %s (%d player ticks)%n",
+                millis(ticks.perPlayerNanos()), ticks.playerTicks()));
         long checks = profile.checkNanos();
         long mainThread = total(profile, PerformanceProfile.DRAIN) + total(profile, PerformanceProfile.TICK);
         out.append(String.format(Locale.ROOT, "Checks: %s of %s on the main thread (%.1f%%), the rest is the"
                         + " framework (client view, trackers, exemptions)%n", millis(checks), millis(mainThread),
                 mainThread == 0L ? 0.0 : checks * 100.0 / mainThread));
+        long serverReads = total(profile, PerformanceProfile.SERVER_READS);
+        long recording = total(profile, PerformanceProfile.RECORD);
+        out.append(String.format(Locale.ROOT, "Server reads: %s (%.1f%% of the main thread), trace recording: %s"
+                        + " (%.1f%%)%n", millis(serverReads),
+                mainThread == 0L ? 0.0 : serverReads * 100.0 / mainThread, millis(recording),
+                mainThread == 0L ? 0.0 : recording * 100.0 / mainThread));
         out.append('\n');
         out.append(String.format(Locale.ROOT, "%-16s %12s %12s %12s %12s%n", "", "calls", "total", "mean", "max"));
         profile.sections().forEach((name, timing) -> out.append(row(name, timing)));

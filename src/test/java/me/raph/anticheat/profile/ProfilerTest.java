@@ -19,7 +19,7 @@ class ProfilerTest {
         profiler.end(Profiler.DRAIN, begin);
         profiler.endCheck("SpeedA", begin);
         profiler.inputs(5);
-        profiler.serverTick(begin, profiler.begin());
+        profiler.serverTick(begin, profiler.begin(), 1);
         assertNull(profiler.snapshot());
 
         profiler.start();
@@ -40,7 +40,7 @@ class ProfilerTest {
             long check = profiler.begin();
             profiler.endCheck("SpeedA", check);
             long drained = profiler.end(Profiler.DRAIN, begin);
-            profiler.serverTick(begin, profiler.end(Profiler.TICK, drained));
+            profiler.serverTick(begin, profiler.end(Profiler.TICK, drained), 2);
         }
         profiler.inputs(7);
         profiler.inputs(3);
@@ -53,6 +53,8 @@ class ProfilerTest {
         assertEquals(3L, profile.sections().get(Profiler.TICK).calls());
         PerformanceProfile.Ticks ticks = profile.ticks();
         assertEquals(3L, ticks.count());
+        assertEquals(6L, ticks.playerTicks());
+        assertTrue(ticks.perPlayerNanos() <= ticks.meanNanos());
         assertTrue(ticks.p50Nanos() <= ticks.p99Nanos() && ticks.p99Nanos() <= ticks.maxNanos());
         PerformanceProfile.Timing drain = profile.sections().get(Profiler.DRAIN);
         assertTrue(drain.maxNanos() <= drain.totalNanos());
